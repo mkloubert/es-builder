@@ -15,29 +15,28 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# App layer, in the chroot: web service. Step 40 has already
-#  - copied the unit file from overlay/,
-#  - installed /usr/local/bin/emulationstation-web and the TLS files (server.key, server.crt)
-#    in /etc/emulationstation-web/tls (owner root until now).
-# This script makes web.conf and sets owner and mode (ruling R10):
-#  - /etc/emulationstation-web and tls/: emulationstation:emulationstation 0750 (the service saves
-#    web.conf with a temp file and rename in this directory),
-#  - server.key 0600, server.crt 0644, web.conf 0600, all owned by emulationstation,
-#  - web.conf: WEB_USER and WEB_PASSWORD_HASH from "emulationstation-web credentials" (the password
-#    goes through stdin, never as argument or environment), then the ScreenScraper values, SOURCE_URL
-#    and UI_DIR.
+# App layer, in the chroot: web service, image-only part (spec 2026-12-17-update-bundle-design.md
+# 4.3). Step 40 has already installed the TLS files (server.key, server.crt) in
+# /etc/emulationstation-web/tls and the package with /usr/bin/emulationstation-web, and the package
+# (provision/30-webui.sh) has set owner and mode of the binary and the unit and enabled the
+# service. This script writes the device data:
+#  - web.conf (emulationstation, 0600): WEB_USER and WEB_PASSWORD_HASH from "emulationstation-web
+#    credentials" (the password goes through stdin, never as argument or environment), then the
+#    ScreenScraper values, SOURCE_URL and UI_DIR. The work image is always a fresh copy of the base
+#    layer, which has no web.conf, so the file is only made when it is missing (spec 4.3).
 #    The Go defaults are already right for the image (TLS paths, HOME_DIR, ES_SYSTEMS_CFG, LISTEN),
 #    and "credentials" writes all keys, so nothing else is set.
-#  - self-update (spec 2026-11-02-webui-self-update-design.md 3.2): web.conf gets UPDATE_URL and the
-#    three file keys. The files come from $PROVISION_DIR/update-files (signers, ssh-key,
-#    known_hosts; only the set ones exist): signers -> /etc/emulationstation-web/update-signers
-#    (root 0644), the key and known_hosts -> /home/emulationstation/.ssh/ (0600; .ssh is 0700).
-#    Other files in .ssh stay. A key without a file is written as an empty value.
+#  - update: web.conf gets UPDATE_URL. The signers file is device data, not a web.conf key.
+#    The signers file comes from $PROVISION_DIR/update-files/signers (only when UPDATE_SIGNERS is
+#    set) and goes to /etc/emulationstation-system/signers/device (root 0644, folder 0755). The old
+#    SSH deploy key and known_hosts are not installed any more.
 #  - /home/emulationstation/webui-custom: a copy of webui-custom/ from the provision folder (the
 #    old content is removed), owned by emulationstation, folders 0755, files 0644,
-#  - the service is enabled,
-#  - jq is installed (the helper uses it for usb-list). This script runs in the chroot, so apt-get
-#    works directly. The cached base layer may have old package lists, so update them first.
+#  - owner and mode of the web files: /etc/emulationstation-web and tls/ (emulationstation, 0750),
+#    server.key (0600), server.crt (0644). The package does this too when it sees the image build
+#    (provision/30-webui.sh); this script does it again, so the image is right even when the
+#    package took the chroot for a live system (fail closed).
+# jq and the other tools come with the bundle (dependencies of the package).
 # The ScreenScraper password is stored as plain text in web.conf (file mode 0600; Plan 1 design).
 # Idempotent. Test overrides: PROVISION_ROOT (path prefix), PROVISION_DIR, BUILD_ENV, PROVISION_LIB,
 # WEB_BIN.
@@ -62,7 +61,7 @@ die() {
 
 R=${PROVISION_ROOT:-}
 U=emulationstation
-BIN=${WEB_BIN:-/usr/local/bin/emulationstation-web}
+BIN=${WEB_BIN:-/usr/bin/emulationstation-web}
 D=/etc/emulationstation-web
 CONF=$R$D/web.conf
 UI=/home/$U/webui-custom
@@ -70,7 +69,6 @@ UI=/home/$U/webui-custom
 [ -x "$R$BIN" ] || die "Web binary is missing: $BIN (step 40 installs it)"
 [ -f "$R$D/tls/server.key" ] || die "TLS key is missing in $D/tls (step 40 installs it)"
 [ -f "$R$D/tls/server.crt" ] || die "TLS certificate is missing in $D/tls (step 40 installs it)"
-[ -f "$R/etc/systemd/system/emulationstation-web.service" ] || die "Unit file is missing: emulationstation-web.service"
 
 web_user=$CFG_WEB_USER
 web_pw=$CFG_WEB_PASSWORD
@@ -80,21 +78,16 @@ case "$web_pw$web_user" in
   *$'\n'* | *$'\r'*) die "Web user and password must not contain a line break" ;;
 esac
 
-# --- jq (needed by the root helper for usb-list) -----------------------------------
-if ! dpkg -s jq >/dev/null 2>&1; then
-  DEBIAN_FRONTEND=noninteractive apt-get update </dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jq </dev/null
-  log "jq installed"
-fi
-
-# --- Directories and TLS files -------------------------------------------------
-chown "$U:$U" "$R$D" "$R$D/tls"
+# --- Owner and mode of the web files (ruling R10) ------------------------------------
+# Root work in the image chroot only: nobody uses the image yet. The paths come from step 40, not
+# from a user, and must be real folders and files (no symlinks).
+for p in "$D" "$D/tls" "$D/tls/server.key" "$D/tls/server.crt"; do
+  [ ! -L "$R$p" ] || die "$p must not be a symlink"
+done
+chown "$U:$U" "$R$D" "$R$D/tls" "$R$D/tls/server.key" "$R$D/tls/server.crt"
 chmod 0750 "$R$D" "$R$D/tls"
-chown "$U:$U" "$R$D/tls/server.key" "$R$D/tls/server.crt"
 chmod 0600 "$R$D/tls/server.key"
 chmod 0644 "$R$D/tls/server.crt"
-chown root:root "$R/etc/systemd/system/emulationstation-web.service"
-chmod 0644 "$R/etc/systemd/system/emulationstation-web.service"
 
 # --- web.conf --------------------------------------------------------------------
 rm -f "$CONF"
@@ -119,37 +112,20 @@ if [ -n "$sc_pw" ]; then webconf_set "$CONF" SCREENSCRAPER_PASSWORD "$sc_pw"; fi
 webconf_set "$CONF" SOURCE_URL "$CFG_SOURCE_URL"
 webconf_set "$CONF" UI_DIR "$UI"
 
-# --- Self-update (URL and optional files) ---------------------------------------------
+# --- Update (URL and the device signers file) ----------------------------------------
+# The device signers file (build.conf UPDATE_SIGNERS) is device data: it is not part of the
+# package. The root helper reads it from $SIGNERS (the web UI does not need it).
 UF=$PROVISION_DIR/update-files
-SIGNERS=/etc/emulationstation-web/update-signers
-SSH_DIR=/home/$U/.ssh
-SSH_KEY=$SSH_DIR/webui-update
-KNOWN_HOSTS=$SSH_DIR/webui-update-known_hosts
-conf_signers="" conf_key="" conf_hosts=""
+SIGNERS_DIR=/etc/emulationstation-system/signers
+SIGNERS=$SIGNERS_DIR/device
 if [ -f "$UF/signers" ]; then
+  mkdir -p "$R$SIGNERS_DIR"
+  chown root:root "$R$SIGNERS_DIR"
+  chmod 0755 "$R$SIGNERS_DIR"
   install -m 0644 "$UF/signers" "$R$SIGNERS"
   chown root:root "$R$SIGNERS"
-  conf_signers=$SIGNERS
 fi
-if [ -f "$UF/ssh-key" ] || [ -f "$UF/known_hosts" ]; then
-  mkdir -p "$R$SSH_DIR"
-  chown "$U:$U" "$R$SSH_DIR"
-  chmod 0700 "$R$SSH_DIR"
-  if [ -f "$UF/ssh-key" ]; then
-    install -m 0600 "$UF/ssh-key" "$R$SSH_KEY"
-    chown "$U:$U" "$R$SSH_KEY"
-    conf_key=$SSH_KEY
-  fi
-  if [ -f "$UF/known_hosts" ]; then
-    install -m 0600 "$UF/known_hosts" "$R$KNOWN_HOSTS"
-    chown "$U:$U" "$R$KNOWN_HOSTS"
-    conf_hosts=$KNOWN_HOSTS
-  fi
-fi
-webconf_set "$CONF" UPDATE_URL "$CFG_WEBUI_UPDATE_URL"
-webconf_set "$CONF" UPDATE_SIGNERS_FILE "$conf_signers"
-webconf_set "$CONF" UPDATE_SSH_KEY_FILE "$conf_key"
-webconf_set "$CONF" UPDATE_KNOWN_HOSTS_FILE "$conf_hosts"
+webconf_set "$CONF" UPDATE_URL "$CFG_UPDATE_URL"
 chown "$U:$U" "$CONF"
 chmod 0600 "$CONF"
 webconf_hash_ok "$CONF" || die "WEB_PASSWORD_HASH in web.conf is not a bcrypt hash"
@@ -168,7 +144,3 @@ chown -R "$U:$U" "$R$UI"
 find "$R$UI" -type d -exec chmod 0755 {} +
 find "$R$UI" -type f -exec chmod 0644 {} +
 log "custom web UI folder $UI ready ($(find "$R$UI" -type f | wc -l) files)"
-
-# --- Enable the service --------------------------------------------------------------
-systemctl enable emulationstation-web.service
-log "emulationstation-web.service enabled"

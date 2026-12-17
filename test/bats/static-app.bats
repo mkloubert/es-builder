@@ -16,32 +16,37 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 # The shared app-layer checks (test/lib/static-app.sh) through test/rpi4-static.sh and
-# test/vm-static.sh with --root. The fake root is made from overlay/. Only the lines of the
+# test/vm-static.sh with --root. The fake root is made from package/. Only the lines of the
 # shared checks are looked at; the other checks of the scripts fail on a fake root.
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
   R="$BATS_TEST_TMPDIR/root"
   # ~/.emulationstation is a symlink into /opt like RetroPie makes it
-  mkdir -p "$R/etc/systemd/system/multi-user.target.wants" "$R/root" "$R/usr/local/lib" \
+  mkdir -p "$R/etc/systemd/system/multi-user.target.wants" "$R/root" "$R/usr/lib" "$R/lib/systemd/system" \
     "$R/opt/retropie/configs/all/emulationstation/themes/es-epicnoir" "$R/home/emulationstation" \
-    "$R/boot/firmware" "$R/boot/efi"
+    "$R/boot/firmware" "$R/boot/efi" "$R/var/lib/emulationstation-system"
   ln -s /opt/retropie/configs/all/emulationstation "$R/home/emulationstation/.emulationstation"
-  cp -r "$ROOT/overlay/etc/." "$R/etc/"
+  cp -r "$ROOT/package/etc/." "$R/etc/"
+  cp -r "$ROOT/package/lib/systemd/system/." "$R/lib/systemd/system/"
   # the files of the fake root belong to the test user: use its numbers for emulationstation
   printf 'emulationstation:x:%s:%s::/home/emulationstation:/bin/bash\n' "$(id -u)" "$(id -g)" >"$R/etc/passwd"
-  cp -r "$ROOT/overlay/usr/local/lib/emulationstation" "$R/usr/local/lib/"
+  cp -r "$ROOT/package/usr/lib/emulationstation" "$R/usr/lib/"
   # dnsmasq-base (Wi-Fi hotspot, rpi4)
   mkdir -p "$R/usr/sbin"
   printf '#!/bin/sh\n' >"$R/usr/sbin/dnsmasq"
   chmod 755 "$R/usr/sbin/dnsmasq"
   chmod 440 "$R/etc/sudoers.d/emulationstation"
+  # Wi-Fi radio on (app-15 at image build, rpi4)
+  mkdir -p "$R/var/lib/systemd/rfkill" "$R/var/lib/NetworkManager"
+  printf '0\n' >"$R/var/lib/systemd/rfkill/platform-fe300000.mmcnr:wlan"
+  printf '[main]\nWirelessEnabled=true\n' >"$R/var/lib/NetworkManager/NetworkManager.state"
   : >"$R/opt/retropie/configs/all/emulationstation/themes/es-epicnoir/theme.xml"
   echo '<string name="ThemeSet" value="es-epicnoir" />' >"$R/opt/retropie/configs/all/emulationstation/es_settings.cfg"
   # autostart.sh in the "no" form (default)
   # (the script sets its own R, so the path is fixed before it is sourced)
   AUTOSTART="$R/opt/retropie/configs/all/autostart.sh"
-  (. "$ROOT/provision/common/app-20-es.sh" && write_autostart "$AUTOSTART" no)
+  (. "$ROOT/package/usr/lib/emulationstation/provision/20-es.sh" && write_autostart "$AUTOSTART" no)
   local u
   for u in ssh nftables fail2ban emulationstation-firstboot; do
     ln -s "/lib/systemd/system/$u.service" "$R/etc/systemd/system/multi-user.target.wants/$u.service"
@@ -49,18 +54,24 @@ setup() {
   echo uninitialized >"$R/etc/machine-id"
   # the CPU limit unit is enabled on rpi4 only (rm_cpu_unit for VM checks)
   CPU_LINK="$R/etc/systemd/system/multi-user.target.wants/emulationstation-cpu.service"
-  ln -s /etc/systemd/system/emulationstation-cpu.service "$CPU_LINK"
+  ln -s /lib/systemd/system/emulationstation-cpu.service "$CPU_LINK"
   # custom web UI folder and its web.conf key (spec 2026-10-31-webui-custom-design.md 3.2)
   mkdir -p "$R/home/emulationstation/webui-custom/static" "$R/etc/emulationstation-web"
   echo x >"$R/home/emulationstation/webui-custom/static/a.css"
-  printf 'WEB_USER=u\nUI_DIR=/home/emulationstation/webui-custom\nUPDATE_URL=https://example.org/a\nUPDATE_SIGNERS_FILE=\nUPDATE_SSH_KEY_FILE=\nUPDATE_KNOWN_HOSTS_FILE=\n' >"$R/etc/emulationstation-web/web.conf"
+  printf 'WEB_USER=u\nUI_DIR=/home/emulationstation/webui-custom\nUPDATE_URL=https://github.com/a/b\n' >"$R/etc/emulationstation-web/web.conf"
   # the web binary is a script that prints its version (a real ELF binary needs the host CPU)
-  mkdir -p "$R/usr/local/bin"
-  printf '#!/bin/sh\n[ "$1" = version ] && echo 0.1.2\n' >"$R/usr/local/bin/emulationstation-web"
-  chmod 755 "$R/usr/local/bin/emulationstation-web"
+  mkdir -p "$R/usr/bin"
+  printf '#!/bin/sh\n[ "$1" = version ] && echo 0.1.2\n' >"$R/usr/bin/emulationstation-web"
+  chmod 755 "$R/usr/bin/emulationstation-web"
   cp "$ROOT/overlay/boot-template/emulationstation.txt.example" "$R/boot/firmware/"
   cp "$ROOT/overlay/boot-template/emulationstation.txt.example" "$R/boot/efi/"
-  printf 'TARGET_KIND=rpi4\nBOOT_DIR=/boot/firmware\n' >"$R/usr/local/lib/emulationstation/firstboot.conf"
+  printf 'TARGET_KIND=rpi4\nBOOT_DIR=/boot/firmware\n' >"$R/var/lib/emulationstation-system/firstboot.conf"
+  # the package is installed and the image keeps its bundle
+  mkdir -p "$R/var/lib/dpkg" "$R/var/lib/emulationstation-system/update"
+  printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\nPackage: emulationstation-system\nStatus: install ok installed\nVersion: 1.2.3\n' >"$R/var/lib/dpkg/status"
+  chmod 700 "$R/var/lib/emulationstation-system/update"
+  printf 'esu\n' >"$R/var/lib/emulationstation-system/update/current.esu"
+  chmod 600 "$R/var/lib/emulationstation-system/update/current.esu"
   # USB import: one kernel with the three modules, the tools, and a modinfo stub. The stub
   # succeeds when lib/modules/<release>/have/<module> exists below the -b directory.
   mkdir -p "$R/lib/modules/6.12.0-test/kernel" "$R/lib/modules/6.12.0-test/have" "$R/usr/bin" "$BATS_TEST_TMPDIR/bin"
@@ -105,8 +116,24 @@ shared_lines() {
   [[ $output != *"FAIL:"* ]]
 }
 
+@test "shared checks: the web and firstboot units are in /lib/systemd/system" {
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: units: emulationstation-web.service and emulationstation-firstboot.service in /lib/systemd/system"* ]]
+  rm "$R/lib/systemd/system/emulationstation-web.service"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: units: emulationstation-web.service and emulationstation-firstboot.service in /lib/systemd/system"* ]]
+}
+
+@test "shared checks: the nftables drop-in loads our firewall file for start and reload" {
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: nftables drop-in: ExecStart and ExecReload use /etc/emulationstation-system/nftables.conf"* ]]
+  sed -i '/^ExecReload=\//d' "$R/etc/systemd/system/nftables.service.d/emulationstation.conf"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: nftables drop-in: ExecStart and ExecReload use /etc/emulationstation-system/nftables.conf"* ]]
+}
+
 @test "vm-static: all shared app checks pass on a good fake root (ESP boot/efi)" {
-  printf 'TARGET_KIND=vm\nBOOT_DIR=/boot/efi\n' >"$R/usr/local/lib/emulationstation/firstboot.conf"
+  printf 'TARGET_KIND=vm\nBOOT_DIR=/boot/efi\n' >"$R/var/lib/emulationstation-system/firstboot.conf"
   rm -f "$CPU_LINK"
   run shared_lines vm-static.sh --arch amd64
   [ "$status" -eq 0 ]
@@ -117,7 +144,7 @@ shared_lines() {
 @test "shared checks: autostart.sh yes and no forms pass, another command fails" {
   run shared_lines rpi4-static.sh
   [[ $output == *"PASS: autostart.sh: es-session (yes) or the off hint (no)"* ]]
-  (. "$ROOT/provision/common/app-20-es.sh" && write_autostart "$AUTOSTART" yes)
+  (. "$ROOT/package/usr/lib/emulationstation/provision/20-es.sh" && write_autostart "$AUTOSTART" yes)
   run shared_lines rpi4-static.sh
   [[ $output == *"PASS: autostart.sh: es-session (yes) or the off hint (no)"* ]]
   printf 'emulationstation #auto\n' >"$R/opt/retropie/configs/all/autostart.sh"
@@ -140,7 +167,8 @@ shared_lines() {
   [[ $output == *"FAIL: $line"* ]]
   mkdir -p "$R/opt/retropie/configs/c64music" "$R/home/emulationstation/RetroPie/roms/c64music"
   # shellcheck source=provision/common/app-25-c64music.sh
-  (. "$ROOT/provision/common/app-25-c64music.sh" &&
+  # the script sets R from PROVISION_ROOT when it is sourced, so pass the fake root that way
+  (PROVISION_ROOT=$R && . "$ROOT/provision/common/app-25-c64music.sh" &&
     write_emulators "$R/opt/retropie/configs/c64music/emulators.cfg" &&
     add_system "$R/etc/emulationstation/es_systems.cfg")
   run shared_lines rpi4-static.sh
@@ -150,7 +178,7 @@ shared_lines() {
 @test "shared checks: each broken item is reported" {
   sed -i 's/^Port 11911/Port 22/' "$R/etc/ssh/sshd_config.d/10-emulationstation.conf"
   sed -i 's/maxretry = 5/maxretry = 9/' "$R/etc/fail2ban/jail.d/emulationstation.conf"
-  sed -i 's/policy drop;/policy accept;/' "$R/etc/nftables.conf"
+  sed -i 's/policy drop;/policy accept;/' "$R/etc/emulationstation-system/nftables.conf"
   echo key >"$R/etc/ssh/ssh_host_ed25519_key"
   echo 1234 >"$R/etc/machine-id"
   mkdir -p "$R/root/provision"
@@ -230,7 +258,7 @@ shared_lines() {
 
 @test "usb checks: ntfs3 missing with a report line in the image only warns" {
   rm "$R/lib/modules/6.12.0-test/have/ntfs3"
-  echo "usb ntfs3 missing for kernel 6.12.0-test" >"$R/usr/local/lib/emulationstation/build-report.txt"
+  echo "usb ntfs3 missing for kernel 6.12.0-test" >"$R/var/lib/emulationstation-system/build-report.txt"
   run shared_lines rpi4-static.sh
   [[ $output == *"WARN: USB: kernel 6.12.0-test has no ntfs3"* ]]
   [[ $output != *"FAIL:"* ]]
@@ -252,7 +280,7 @@ shared_lines() {
 
 @test "usb checks: a missing tool or a helper without usb-list fails" {
   rm "$R/usr/bin/jq" "$R/usr/bin/mountpoint"
-  sed -i 's/usb-list/xx/g' "$R/usr/local/lib/emulationstation/priv"
+  sed -i 's/usb-list/xx/g' "$R/usr/lib/emulationstation/priv"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: USB: jq is in the image"* ]]
   [[ $output == *"FAIL: USB: mountpoint is in the image"* ]]
@@ -274,16 +302,16 @@ shared_lines() {
   rm "$R/lib/modules/6.12.0-test/have/ntfs3"
   run bash "$ROOT/provision/common/app-35-usb.sh"
   [ "$status" -eq 0 ]
-  grep -qxF "usb ntfs3 missing for kernel 6.12.0-test" "$R/usr/local/lib/emulationstation/build-report.txt"
-  [ "$(wc -l <"$R/usr/local/lib/emulationstation/build-report.txt")" -eq 1 ]
+  grep -qxF "usb ntfs3 missing for kernel 6.12.0-test" "$R/var/lib/emulationstation-system/build-report.txt"
+  [ "$(wc -l <"$R/var/lib/emulationstation-system/build-report.txt")" -eq 1 ]
 }
 
 @test "app-35-usb: all modules present -> no report file" {
   export PROVISION_ROOT="$R"
-  echo "usb ntfs3 missing for kernel old" >"$R/usr/local/lib/emulationstation/build-report.txt"
+  echo "usb ntfs3 missing for kernel old" >"$R/var/lib/emulationstation-system/build-report.txt"
   run bash "$ROOT/provision/common/app-35-usb.sh"
   [ "$status" -eq 0 ]
-  [ ! -e "$R/usr/local/lib/emulationstation/build-report.txt" ]
+  [ ! -e "$R/var/lib/emulationstation-system/build-report.txt" ]
 }
 
 @test "usb checks: the line from out/build-report.txt (finalize block, even indented) gives the WARN" {
@@ -317,75 +345,57 @@ shared_lines() {
   rm -f "$CPU_LINK"
   run shared_lines vm-static.sh --arch amd64
   [[ $output == *"PASS: emulationstation-cpu.service not enabled (Pi 4 only)"* ]]
-  ln -s /etc/systemd/system/emulationstation-cpu.service "$CPU_LINK"
+  ln -s /lib/systemd/system/emulationstation-cpu.service "$CPU_LINK"
   run shared_lines rpi4-static.sh
   [[ $output == *"PASS: emulationstation-cpu.service enabled"* ]]
   run shared_lines vm-static.sh --arch amd64
   [[ $output == *"FAIL: emulationstation-cpu.service not enabled (Pi 4 only)"* ]]
-  echo 'ListenStream=1234' >>"$R/etc/systemd/system/emulationstation-cpu.service"
+  echo 'ListenStream=1234' >>"$R/lib/systemd/system/emulationstation-cpu.service"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: emulationstation-cpu.service: oneshot priv cpu-apply"* ]]
 }
 
-@test "self-update checks: pass on a good fake root; SKIP without a key file" {
+@test "update checks: pass on a good fake root; SKIP for a foreign binary" {
   run shared_lines rpi4-static.sh
-  [[ $output == *"PASS: webui-install: root file, mode 755"* ]]
   [[ $output == *"PASS: web.conf: UPDATE_URL present"* ]]
-  [[ $output == *"PASS: web.conf: UPDATE_KNOWN_HOSTS_FILE present"* ]]
   [[ $output == *"PASS: emulationstation-web version prints x.y.z"* ]]
-  [[ $output == *"SKIP: self-update SSH key"* ]]
 }
 
-@test "self-update checks: wrong mode, missing key, bad version output fail" {
-  chmod 700 "$R/usr/local/lib/emulationstation/webui-install"
+@test "update checks: missing key, bad version output fail" {
   sed -i '/^UPDATE_URL=/d' "$R/etc/emulationstation-web/web.conf"
-  printf '#!/bin/sh\necho dev\n' >"$R/usr/local/bin/emulationstation-web"
+  printf '#!/bin/sh\necho dev\n' >"$R/usr/bin/emulationstation-web"
   run shared_lines rpi4-static.sh
-  [[ $output == *"FAIL: webui-install: root file, mode 755"* ]]
+  [[ $output != *"webui-install"* ]]
   [[ $output == *"FAIL: web.conf: UPDATE_URL present"* ]]
   [[ $output == *"FAIL: emulationstation-web version prints x.y.z"* ]]
 }
 
-@test "self-update checks: a binary for another CPU is skipped with a SKIP line" {
+@test "update checks: a binary for another CPU is skipped with a SKIP line" {
   printf '#!/bin/sh\necho "ELF 64-bit LSB executable, MIPS"\n' >"$BATS_TEST_TMPDIR/bin/file"
   chmod 755 "$BATS_TEST_TMPDIR/bin/file"
   run shared_lines rpi4-static.sh
   [[ $output == *"SKIP: emulationstation-web version (the binary is for another CPU"* ]]
 }
 
-@test "self-update checks: .ssh modes are checked when a key file exists" {
-  local ssh="$R/home/emulationstation/.ssh"
-  mkdir -p "$ssh"
-  : >"$ssh/webui-update"
-  : >"$ssh/webui-update-known_hosts"
-  chmod 700 "$ssh"
-  chmod 600 "$ssh/webui-update" "$ssh/webui-update-known_hosts"
-  run shared_lines rpi4-static.sh
-  [[ $output == *"PASS: self-update SSH key: .ssh 700"* ]]
-  chmod 644 "$ssh/webui-update"
-  run shared_lines rpi4-static.sh
-  [[ $output == *"FAIL: self-update SSH key: .ssh 700"* ]]
-}
-
 @test "shared checks: the two hotspot firewall lines and the NM drop-in are required" {
   run shared_lines rpi4-static.sh
   [[ $output == *"PASS: nftables.conf: DHCP and DNS lines for the hotspot"* ]]
   [[ $output == *"PASS: NetworkManager drop-in: firewall-backend=none"* ]]
-  grep -v 'udp dport 67' "$R/etc/nftables.conf" >"$BATS_TEST_TMPDIR/n1" && cp "$BATS_TEST_TMPDIR/n1" "$R/etc/nftables.conf"
+  grep -v 'udp dport 67' "$R/etc/emulationstation-system/nftables.conf" >"$BATS_TEST_TMPDIR/n1" && cp "$BATS_TEST_TMPDIR/n1" "$R/etc/emulationstation-system/nftables.conf"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: nftables.conf: DHCP and DNS lines for the hotspot"* ]]
-  cp "$ROOT/overlay/etc/nftables.conf" "$R/etc/nftables.conf"
-  grep -v 'th dport 53' "$R/etc/nftables.conf" >"$BATS_TEST_TMPDIR/n2" && cp "$BATS_TEST_TMPDIR/n2" "$R/etc/nftables.conf"
+  cp "$ROOT/package/etc/emulationstation-system/nftables.conf" "$R/etc/emulationstation-system/nftables.conf"
+  grep -v 'th dport 53' "$R/etc/emulationstation-system/nftables.conf" >"$BATS_TEST_TMPDIR/n2" && cp "$BATS_TEST_TMPDIR/n2" "$R/etc/emulationstation-system/nftables.conf"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: nftables.conf: DHCP and DNS lines for the hotspot"* ]]
-  cp "$ROOT/overlay/etc/nftables.conf" "$R/etc/nftables.conf"
+  cp "$ROOT/package/etc/emulationstation-system/nftables.conf" "$R/etc/emulationstation-system/nftables.conf"
   rm "$R/etc/NetworkManager/conf.d/emulationstation.conf"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: NetworkManager drop-in: firewall-backend=none"* ]]
 }
 
 @test "shared checks: a third dport line or an open forward chain still fails" {
-  echo '    tcp dport 22 accept' >>"$R/etc/nftables.conf"
+  echo '    tcp dport 22 accept' >>"$R/etc/emulationstation-system/nftables.conf"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: nftables.conf: policy drop"* ]]
 }
@@ -407,15 +417,46 @@ shared_lines() {
   [[ $output == *"FAIL: Wi-Fi connections: every psk= is 64 hex digits"* ]]
 }
 
+@test "package checks: update-install is a root file with mode 755 (rpi4 and vm)" {
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: update-install: root file, mode 755"* ]]
+  run shared_lines vm-static.sh --arch amd64
+  [[ $output == *"PASS: update-install: root file, mode 755"* ]]
+  chmod 775 "$R/usr/lib/emulationstation/update-install"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: update-install: root file, mode 755"* ]]
+  rm -f "$R/usr/lib/emulationstation/update-install"
+  run shared_lines vm-static.sh --arch amd64
+  [[ $output == *"FAIL: update-install: root file, mode 755"* ]]
+}
+
 @test "shared checks: wifi-apply is a root file with mode 755 (rpi4 and vm)" {
   run shared_lines rpi4-static.sh
   [[ $output == *"PASS: wifi-apply: root file, mode 755"* ]]
   run shared_lines vm-static.sh --arch amd64
   [[ $output == *"PASS: wifi-apply: root file, mode 755"* ]]
-  chmod 775 "$R/usr/local/lib/emulationstation/wifi-apply"
+  chmod 775 "$R/usr/lib/emulationstation/wifi-apply"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: wifi-apply: root file, mode 755"* ]]
-  rm -f "$R/usr/local/lib/emulationstation/wifi-apply"
+  rm -f "$R/usr/lib/emulationstation/wifi-apply"
   run shared_lines vm-static.sh --arch amd64
   [[ $output == *"FAIL: wifi-apply: root file, mode 755"* ]]
+}
+
+@test "package checks: installed package, current.esu and no old paths pass; each broken item fails" {
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: package emulationstation-system is installed (dpkg status)"* ]]
+  [[ $output == *"PASS: bundle kept as /var/lib/emulationstation-system/update/current.esu"* ]]
+  [[ $output == *"PASS: no /usr/local/lib/emulationstation"* ]]
+  run shared_lines vm-static.sh --arch amd64
+  [[ $output == *"PASS: package emulationstation-system is installed (dpkg status)"* ]]
+  sed -i 's/^Status: install ok installed$/Status: install ok half-configured/' "$R/var/lib/dpkg/status"
+  sed -i '0,/half-configured/s//installed/' "$R/var/lib/dpkg/status"
+  sed -i 's/^Status: install ok half-configured$/Status: install ok unpacked/' "$R/var/lib/dpkg/status"
+  chmod 644 "$R/var/lib/emulationstation-system/update/current.esu"
+  mkdir -p "$R/usr/local/lib/emulationstation"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: package emulationstation-system is installed (dpkg status)"* ]]
+  [[ $output == *"FAIL: bundle kept as /var/lib/emulationstation-system/update/current.esu"* ]]
+  [[ $output == *"FAIL: no /usr/local/lib/emulationstation"* ]]
 }

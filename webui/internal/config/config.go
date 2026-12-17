@@ -28,6 +28,7 @@ import (
 	"strings"
 	"syscall"
 
+	"emulationstation/webui/internal/priv"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -37,13 +38,15 @@ const (
 	inputHook      = "/opt/retropie/supplementary/emulationstation/scripts/inputconfiguration.sh"
 	runDir         = "/run/emulationstation"
 	stateDir       = "/var/lib/emulationstation-web"
-	privHelper     = "/usr/local/lib/emulationstation/priv"
 	defaultTLSCert = "/etc/emulationstation-web/tls/server.crt"
 	defaultTLSKey  = "/etc/emulationstation-web/tls/server.key"
 	mib            = int64(1) << 20
 
 	// DefaultSourceURL is where the corresponding source code is offered.
 	DefaultSourceURL = "https://github.com/mkloubert/es-builder"
+
+	// DefaultUpdateURL is the GitHub repository of the online update check.
+	DefaultUpdateURL = "https://github.com/mkloubert/es-builder"
 )
 
 // Paths holds filesystem locations derived from the home directory.
@@ -62,10 +65,7 @@ type Config struct {
 	USBMaxFiles                          int    // most files on one USB stick per import
 	SourceURL                            string // AGPL section 13 source link; empty = no link
 	UIDir                                string // custom web UI files (templates/, static/); empty = off
-	UpdateURL                            string // git URL for web UI self-update; empty = off
-	UpdateSignersFile                    string // allowed signers file; empty = tags are not checked
-	UpdateSSHKeyFile                     string // SSH key for the update URL; empty = default
-	UpdateKnownHostsFile                 string // known_hosts file for the update URL
+	UpdateURL                            string // GitHub repo URL for the online update check; empty = off
 	Paths                                Paths
 }
 
@@ -80,6 +80,7 @@ func Default() *Config {
 		MaxZipEntries:   10000,
 		USBMaxFiles:     20000,
 		SourceURL:       DefaultSourceURL,
+		UpdateURL:       DefaultUpdateURL,
 	}
 	c.setHome(defaultHome)
 	c.UIDir = defaultUIDir(defaultHome)
@@ -102,7 +103,7 @@ func (c *Config) setHome(home string) {
 		RunDir:       runDir,
 		Staging:      home + "/.cache/emulationstation-web/staging",
 		StateDir:     stateDir,
-		Priv:         privHelper,
+		Priv:         priv.HelperPath(os.Stat),
 	}
 }
 
@@ -158,9 +159,6 @@ func Load(path string) (*Config, error) {
 	set("SOURCE_URL", &c.SourceURL)
 	set("UI_DIR", &c.UIDir)
 	set("UPDATE_URL", &c.UpdateURL)
-	set("UPDATE_SIGNERS_FILE", &c.UpdateSignersFile)
-	set("UPDATE_SSH_KEY_FILE", &c.UpdateSSHKeyFile)
-	set("UPDATE_KNOWN_HOSTS_FILE", &c.UpdateKnownHostsFile)
 
 	num := func(key string) (int64, bool, error) {
 		v, ok := vals[key]
@@ -218,9 +216,6 @@ func (c *Config) Save(path string) error {
 		{"SOURCE_URL", c.SourceURL},
 		{"UI_DIR", c.UIDir},
 		{"UPDATE_URL", c.UpdateURL},
-		{"UPDATE_SIGNERS_FILE", c.UpdateSignersFile},
-		{"UPDATE_SSH_KEY_FILE", c.UpdateSSHKeyFile},
-		{"UPDATE_KNOWN_HOSTS_FILE", c.UpdateKnownHostsFile},
 	}
 	var b strings.Builder
 	for _, p := range pairs {

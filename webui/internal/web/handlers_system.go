@@ -62,11 +62,11 @@ type bansView struct {
 }
 
 type sysPageView struct {
-	Units []logUnit
-	Bans  bansView
-	UI    uiState
-	CPU   cpu.State
-	WebUI webUIView
+	Units  []logUnit
+	Bans   bansView
+	UI     uiState
+	CPU    cpu.State
+	Update updView
 }
 
 func (s *Server) bans(ctx context.Context) bansView {
@@ -82,7 +82,12 @@ func (s *Server) bans(ctx context.Context) bansView {
 }
 
 func (s *Server) handleSystemPage(w http.ResponseWriter, r *http.Request) {
-	s.page(w, r, "system", "System", sysPageView{Units: logUnits, Bans: s.bans(r.Context()), UI: *s.ui.Load(), CPU: cpu.Read(s.d.Sysinfo.Root), WebUI: s.webUIView()})
+	s.systemPage(w, r, s.updateView(r.Context(), "", false, false))
+}
+
+// systemPage renders the System page with the given update section.
+func (s *Server) systemPage(w http.ResponseWriter, r *http.Request, u updView) {
+	s.page(w, r, "system", "System", sysPageView{Units: logUnits, Bans: s.bans(r.Context()), UI: *s.ui.Load(), CPU: cpu.Read(s.d.Sysinfo.Root), Update: u})
 }
 
 // handleUIReload parses the templates again (custom folder over the built-in files).

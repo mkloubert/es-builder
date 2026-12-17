@@ -25,7 +25,10 @@ CONFIG_KEYS="HOSTNAME LOCALE TIMEZONE KEYMAP USER_PASSWORD USER_SSH_PUBKEY WEB_U
 WIFI_SSID WIFI_PASSWORD WIFI_COUNTRY WIFI_MODE HOTSPOT_SSID HOTSPOT_PASSWORD TLS_EXTRA_SANS SCREENSCRAPER_USER SCREENSCRAPER_PASSWORD \
 RPI_IMAGE_URL RPI_IMAGE_CHECKSUM VM_IMAGE_URL_AMD64 VM_IMAGE_CHECKSUM_AMD64 \
 VM_IMAGE_URL_ARM64 VM_IMAGE_CHECKSUM_ARM64 RETROPIE_SETUP_REF EPICNOIR_REF XPADNEO_REF SOURCE_URL \
-ES_AUTOSTART WEBUI_UPDATE_URL WEBUI_UPDATE_SIGNERS WEBUI_UPDATE_SSH_KEY WEBUI_UPDATE_KNOWN_HOSTS"
+ES_AUTOSTART UPDATE_URL UPDATE_SIGNERS UPDATE_SIGNING_KEY BUNDLE_SUFFIX \
+WEBUI_UPDATE_URL WEBUI_UPDATE_SIGNERS WEBUI_UPDATE_SSH_KEY WEBUI_UPDATE_KNOWN_HOSTS"
+# Old keys: WEBUI_UPDATE_SIGNERS is the old name of UPDATE_SIGNERS. The other three are removed.
+# All four are still known, so a build.conf that has them gets a warning and no "unknown key".
 
 CONFIG_FILE=""
 # Repository root for the update file paths (tests may set CONFIG_ROOT).
@@ -58,7 +61,7 @@ config_load() {
   printf -v CFG_WIFI_MODE '%s' client
   printf -v CFG_SOURCE_URL '%s' https://github.com/mkloubert/es-builder
   printf -v CFG_ES_AUTOSTART '%s' no
-  printf -v CFG_WEBUI_UPDATE_URL '%s' https://github.com/mkloubert/es-builder
+  printf -v CFG_UPDATE_URL '%s' https://github.com/mkloubert/es-builder
 
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
@@ -108,101 +111,46 @@ config_load() {
       ;;
   esac
 
-  # An empty URL means: self-update is off.
-  if [ -n "$CFG_WEBUI_UPDATE_URL" ] && ! config_check_update_url "$CFG_WEBUI_UPDATE_URL"; then
-    log_error "WEBUI_UPDATE_URL is not allowed (use https://, ssh://, user@host:path, file:// or an absolute folder)"
+  config_old_keys
+  # An empty URL means: no online download.
+  if [ -n "$CFG_UPDATE_URL" ] && ! config_check_update_url "$CFG_UPDATE_URL"; then
+    log_error "UPDATE_URL is not allowed (use https://github.com/<owner>/<repo> or leave it empty)"
+    return 1
+  fi
+  if [ -n "$CFG_BUNDLE_SUFFIX" ] && ! [[ $CFG_BUNDLE_SUFFIX =~ ^[a-z0-9]+(\.[0-9]+)?$ ]]; then
+    log_error "BUNDLE_SUFFIX must be lower case letters and digits, with an optional .number (found: $CFG_BUNDLE_SUFFIX)"
     return 1
   fi
   config_check_update_files || return 1
 }
 
-# config_check_update_url <url> : returns 0 if the update URL is allowed. These are the same rules
-# as CheckURL in webui/internal/update/url.go. Keep both in line.
-config_check_update_url() {
-  local s=${1-} nl=$'\n' bs=$'\\' host user rest p
-  local hostre='^[A-Za-z0-9][A-Za-z0-9.-]*$' userre='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-  [ -n "$s" ] && [ "${#s}" -le 512 ] || return 1
-  case "$s" in
-    -* | *[[:space:]]* | *[[:cntrl:]]* | *"$bs"* | *"$nl"*) return 1 ;;
-  esac
-  case "$s" in
-    https://*) _config_url_net "${s#https://}" https ;;
-    ssh://*) _config_url_net "${s#ssh://}" ssh ;;
-    file://*)
-      case "$s" in *%*) return 1 ;; esac
-      _config_url_local "${s#file://}"
-      ;;
-    /*) _config_url_local "$s" ;;
-    *://*) return 1 ;;
-    *)
-      # scp form: user@host:path
-      case "$s" in *@*) ;; *) return 1 ;; esac
-      user=${s%%@*}
-      rest=${s#*@}
-      [[ $user =~ $userre ]] || return 1
-      case "$rest" in *:*) ;; *) return 1 ;; esac
-      host=${rest%%:*}
-      p=${rest#*:}
-      [[ $host =~ $hostre ]] || return 1
-      case "$p" in "" | -* | /*) return 1 ;; esac
-      _config_path_has_part "$p" .. && return 1
-      return 0
-      ;;
-  esac
-}
-
-# _config_url_net <rest> <scheme> : checks what follows https:// or ssh://
-_config_url_net() {
-  local rest=$1 scheme=$2 auth p hostport user host port
-  local hostre='^[A-Za-z0-9][A-Za-z0-9.-]*$' userre='^[A-Za-z0-9][A-Za-z0-9._-]*$' portre='^[0-9]{1,5}$'
-  case "$rest" in *\?* | *'#'* | *%*) return 1 ;; esac
-  case "$rest" in */*) ;; *) return 1 ;; esac
-  auth=${rest%%/*}
-  p=/${rest#*/}
-  [ "$p" != / ] || return 1
-  hostport=$auth
-  case "$auth" in
-    *@*)
-      [ "$scheme" = ssh ] || return 1
-      user=${auth%%@*}
-      hostport=${auth#*@}
-      [[ $user =~ $userre ]] || return 1
-      ;;
-  esac
-  host=$hostport
-  case "$hostport" in
-    *:*)
-      host=${hostport%%:*}
-      port=${hostport#*:}
-      [[ $port =~ $portre ]] || return 1
-      ;;
-  esac
-  [[ $host =~ $hostre ]] || return 1
-  _config_path_has_part "$p" .. && return 1
-  [[ $p =~ ^/[A-Za-z0-9._~/+@=,:-]*$ ]] || return 1
-  return 0
-}
-
-# _config_url_local <path> : an absolute, clean folder (no //, ., .. and not only /)
-_config_url_local() {
-  local p=${1%/}
-  case "$p" in /*) ;; *) return 1 ;; esac
-  case "$p" in *//* | */) return 1 ;; esac
-  _config_path_has_part "$p" . && return 1
-  _config_path_has_part "$p" .. && return 1
-  return 0
-}
-
-# _config_path_has_part <path> <name> : returns 0 if a part between slashes equals <name>.
-# The path is split without globbing.
-_config_path_has_part() {
-  local -a parts
-  local part
-  IFS=/ read -r -a parts <<<"$1"
-  for part in "${parts[@]}"; do
-    [ "$part" = "$2" ] && return 0
+# config_old_keys : warns about the old update keys. WEBUI_UPDATE_SIGNERS moves to UPDATE_SIGNERS
+# (unless that is set). The other old keys have no effect. Empty values give no warning.
+config_old_keys() {
+  local k
+  if [ -n "$CFG_WEBUI_UPDATE_SIGNERS" ]; then
+    log_warn "WEBUI_UPDATE_SIGNERS is the old name of UPDATE_SIGNERS. Please rename it."
+    if [ -z "$CFG_UPDATE_SIGNERS" ]; then CFG_UPDATE_SIGNERS=$CFG_WEBUI_UPDATE_SIGNERS; fi
+  fi
+  for k in WEBUI_UPDATE_URL WEBUI_UPDATE_SSH_KEY WEBUI_UPDATE_KNOWN_HOSTS; do
+    local var="CFG_$k"
+    if [ -n "${!var}" ]; then log_warn "$k is not used any more. Please remove it from build.conf."; fi
   done
-  return 1
+  return 0
+}
+
+# config_check_update_url <url> : returns 0 if the update URL is allowed: exactly
+# https://github.com/<owner>/<repo> (owner and repo: letters, digits, _ . -; no .git, no more path).
+# The Go check of plan 15 uses the same rules and rows. Keep both in line.
+config_check_update_url() {
+  local s=${1-} re='^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$' owner repo
+  [ -n "$s" ] && [ "${#s}" -le 512 ] || return 1
+  [[ $s =~ $re ]] || return 1
+  owner=${BASH_REMATCH[1]}
+  repo=${BASH_REMATCH[2]}
+  case "$owner" in . | ..) return 1 ;; esac
+  case "$repo" in . | .. | *.git) return 1 ;; esac
+  return 0
 }
 
 # _config_update_file <KEY> : checks one file path of the update options. The path is relative to the
@@ -248,16 +196,72 @@ _config_update_file() {
   fi
 }
 
-# config_check_update_files : checks the file keys of the update options (paths and the known_hosts rule).
+# config_check_update_files : checks the file keys of the update options (paths relative to the repository).
 config_check_update_files() {
-  local k
-  for k in WEBUI_UPDATE_SIGNERS WEBUI_UPDATE_SSH_KEY WEBUI_UPDATE_KNOWN_HOSTS; do
-    _config_update_file "$k" || return 1
+  _config_update_file UPDATE_SIGNERS
+}
+
+# config_signing_key_path <path> : prints the host path of UPDATE_SIGNING_KEY. A leading ~ or ~/ is
+# replaced by $HOME (nothing else is expanded, no eval). With HOME unset or empty, ~ paths print
+# nothing (so the check fails; ~/key never becomes /key). Other paths are printed as they are
+# (absolute, or relative to the current folder, which is the repository root: build.sh runs
+# cd "$ROOT" first).
+config_signing_key_path() {
+  case "$1" in
+    \~ | \~/*) [ -n "${HOME:-}" ] || return 0 ;;
+  esac
+  case "$1" in
+    \~) printf '%s\n' "$HOME" ;;
+    \~/*) printf '%s\n' "$HOME/${1#\~/}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# config_physical_path <file> : prints the physical path of an existing file: symlinks are
+# followed (also a chain, at most 40 links) and the folder is taken with cd -P (Bash 3.2, no
+# readlink -f on macOS)
+config_physical_path() {
+  local p=$1 t n=0 d
+  while [ -L "$p" ]; do
+    n=$((n + 1))
+    [ "$n" -le 40 ] || return 1
+    t=$(readlink "$p") || return 1
+    case "$t" in
+      /*) p=$t ;;
+      *) p=$(dirname "$p")/$t ;;
+    esac
   done
-  if [ -n "$CFG_WEBUI_UPDATE_SSH_KEY" ] && [ -z "$CFG_WEBUI_UPDATE_KNOWN_HOSTS" ]; then
-    log_error "WEBUI_UPDATE_SSH_KEY needs WEBUI_UPDATE_KNOWN_HOSTS"
+  d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
+  printf '%s/%s\n' "$d" "$(basename "$p")"
+}
+
+# config_check_signing_key [path] : host only (build.sh sign, build.sh bundle). Returns 0 if the
+# path is empty (the SSH agent is used) or a readable regular file (or a symlink to one) outside
+# this repository: the image builds mount the whole repository into a container, so a key inside
+# it would be visible there. The physical paths are compared (a symlink outside that points
+# inside is refused too). Default: $CFG_UPDATE_SIGNING_KEY. CONFIG_REPO_ROOT (tests only): another
+# repository folder. The key is never used in the container and never written to build.env.
+config_check_signing_key() {
+  local v=${1-${CFG_UPDATE_SIGNING_KEY-}} p repo phys
+  [ -n "$v" ] || return 0
+  p=$(config_signing_key_path "$v")
+  if [ -z "$p" ] || [ ! -f "$p" ] || [ ! -r "$p" ]; then
+    log_error "UPDATE_SIGNING_KEY is not a readable file: $v"
     return 1
   fi
+  repo=${CONFIG_REPO_ROOT:-$(dirname "${BASH_SOURCE[0]}")/../..}
+  repo=$(cd -P "$repo" 2>/dev/null && pwd -P) || return 1
+  phys=$(config_physical_path "$p") || {
+    log_error "UPDATE_SIGNING_KEY: cannot resolve the path: $v"
+    return 1
+  }
+  case "$phys/" in
+    "$repo"/*)
+      log_error "Keep UPDATE_SIGNING_KEY outside this repository (for example ~/.ssh/emustation-release)."
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 # config_require <KEY>... : fails (return 1) with a message if a value is empty.

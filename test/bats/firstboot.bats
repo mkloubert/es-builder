@@ -15,7 +15,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# First boot (Task 9): overlay/usr/local/lib/emulationstation/firstboot with a fake root, stubs
+# First boot (Task 9): package/usr/lib/emulationstation/firstboot with a fake root, stubs
 # for all system commands, and provision/common/app-40-firstboot.sh. The real boot happens on
 # the device. The input file is hostile: nothing from it may be run.
 # shellcheck disable=SC2016,SC2030,SC2031,SC2034,SC2119,SC2120,SC2154
@@ -24,7 +24,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  FB="$REPO/overlay/usr/local/lib/emulationstation/firstboot"
+  FB="$REPO/package/usr/lib/emulationstation/firstboot"
   T="$BATS_TEST_TMPDIR"
   FR="$T/root"
   BOOT="$T/boot"
@@ -489,8 +489,8 @@ STUB
 }
 
 @test "firstboot: Wi-Fi without WIFI_COUNTRY on the Pi uses the build's country and unblocks wlan" {
-  mkdir -p "$FR/usr/local/lib/emulationstation"
-  printf 'TARGET_KIND=rpi4\nBOOT_DIR=%s\nWIFI_COUNTRY=DE\n' "$BOOT" >"$FR/usr/local/lib/emulationstation/firstboot.conf"
+  mkdir -p "$FR/var/lib/emulationstation-system"
+  printf 'TARGET_KIND=rpi4\nBOOT_DIR=%s\nWIFI_COUNTRY=DE\n' "$BOOT" >"$FR/var/lib/emulationstation-system/firstboot.conf"
   put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\n'
   run_fb
   [ "$status" -eq 0 ]
@@ -656,7 +656,7 @@ make_cert() {
 # --- Provision script and unit -----------------------------------------------------
 
 @test "unit: runs at every boot, ordered before network, web and ssh" {
-  local u="$REPO/overlay/etc/systemd/system/emulationstation-firstboot.service"
+  local u="$REPO/package/lib/systemd/system/emulationstation-firstboot.service"
   grep -qx 'Type=oneshot' "$u"
   grep -qx 'Before=network-pre.target emulationstation-web.service ssh.service' "$u"
   grep -qx 'Wants=network-pre.target' "$u"
@@ -666,46 +666,44 @@ make_cert() {
   no grep -q '^DefaultDependencies=no' "$u"
 }
 
-@test "app-40-firstboot.sh: installs script, config, drop-in, example, and enables the unit" {
+@test "app-40-firstboot.sh: copies the example to the boot partition; script, config and unit are the package's" {
   local R="$T/img"
-  mkdir -p "$R/usr/local/lib/emulationstation" "$R/etc/systemd/system" "$R/boot-template" "$R/boot/efi"
-  cp "$FB" "$R/usr/local/lib/emulationstation/firstboot"
-  chmod 644 "$R/usr/local/lib/emulationstation/firstboot"
-  cp "$REPO/overlay/etc/systemd/system/emulationstation-firstboot.service" "$R/etc/systemd/system/"
+  mkdir -p "$R/boot-template" "$R/boot/efi" "$R/var/lib/emulationstation-system"
   cp "$REPO/overlay/boot-template/emulationstation.txt.example" "$R/boot-template/"
   cat >"$STUBS/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >>"$CALLS"
 STUB
   chmod +x "$STUBS/systemctl"
+  # without firstboot.conf (the package makes it): error
+  run env PROVISION_ROOT="$R" CFG_TARGET_KIND=vm CHOWN="$STUBS/chown" bash "$REPO/provision/common/app-40-firstboot.sh"
+  [ "$status" -ne 0 ]
+  [[ $output == *firstboot.conf* ]]
+  printf 'TARGET_KIND=vm\nBOOT_DIR=/boot/efi\n' >"$R/var/lib/emulationstation-system/firstboot.conf"
   run env PROVISION_ROOT="$R" CFG_TARGET_KIND=vm CHOWN="$STUBS/chown" bash "$REPO/provision/common/app-40-firstboot.sh"
   [ "$status" -eq 0 ]
-  [ "$(stat -c %a "$R/usr/local/lib/emulationstation/firstboot")" = 755 ]
-  grep -qx 'TARGET_KIND=vm' "$R/usr/local/lib/emulationstation/firstboot.conf"
-  grep -qx 'BOOT_DIR=/boot/efi' "$R/usr/local/lib/emulationstation/firstboot.conf"
-  grep -qx 'RequiresMountsFor=/boot/efi' "$R/etc/systemd/system/emulationstation-firstboot.service.d/boot-dir.conf"
-  [ -f "$R/boot/efi/emulationstation.txt.example" ]
+  [ "$(cat "$R/var/lib/emulationstation-system/firstboot.conf")" = $'TARGET_KIND=vm\nBOOT_DIR=/boot/efi' ]
+  [ "$(stat -c %a "$R/var/lib/emulationstation-system/firstboot.conf")" = 644 ]
+  cmp "$R/boot/efi/emulationstation.txt.example" "$REPO/overlay/boot-template/emulationstation.txt.example"
   [ ! -e "$R/boot-template" ]
-  grep -q 'systemctl enable emulationstation-firstboot.service' "$CALLS"
+  run ! grep -q 'systemctl' "$CALLS"
 }
 
 @test "app-40-firstboot.sh: rpi4 uses /boot/firmware; an unknown kind fails" {
   local R="$T/img"
-  mkdir -p "$R/usr/local/lib/emulationstation" "$R/etc/systemd/system" "$R/boot-template" "$R/boot/firmware"
-  cp "$FB" "$R/usr/local/lib/emulationstation/firstboot"
-  cp "$REPO/overlay/etc/systemd/system/emulationstation-firstboot.service" "$R/etc/systemd/system/"
+  mkdir -p "$R/boot-template" "$R/boot/firmware" "$R/var/lib/emulationstation-system"
   cp "$REPO/overlay/boot-template/emulationstation.txt.example" "$R/boot-template/"
-  printf '#!/usr/bin/env bash\n' >"$STUBS/systemctl"; chmod +x "$STUBS/systemctl"
-  run env PROVISION_ROOT="$R" CFG_TARGET_KIND=rpi4 bash "$REPO/provision/common/app-40-firstboot.sh"
+  printf 'TARGET_KIND=rpi4\nBOOT_DIR=/boot/firmware\n' >"$R/var/lib/emulationstation-system/firstboot.conf"
+  run env PROVISION_ROOT="$R" CFG_TARGET_KIND=rpi4 CHOWN="$STUBS/chown" bash "$REPO/provision/common/app-40-firstboot.sh"
   [ "$status" -eq 0 ]
-  grep -qx 'BOOT_DIR=/boot/firmware' "$R/usr/local/lib/emulationstation/firstboot.conf"
+  [ -f "$R/boot/firmware/emulationstation.txt.example" ]
   run env PROVISION_ROOT="$R" CFG_TARGET_KIND=other bash "$REPO/provision/common/app-40-firstboot.sh"
   [ "$status" -ne 0 ]
 }
 
 @test "firstboot: reads TARGET_KIND and BOOT_DIR from firstboot.conf when not overridden" {
-  mkdir -p "$FR/usr/local/lib/emulationstation"
-  printf 'TARGET_KIND=vm\nBOOT_DIR=%s\n' "$BOOT" >"$FR/usr/local/lib/emulationstation/firstboot.conf"
+  mkdir -p "$FR/var/lib/emulationstation-system"
+  printf 'TARGET_KIND=vm\nBOOT_DIR=%s\n' "$BOOT" >"$FR/var/lib/emulationstation-system/firstboot.conf"
   put_file 'HOSTNAME=fromconf\n'
   run env ROOT="$FR" CHPASSWD="$STUBS/chpasswd" EW_BIN="$STUBS/ew" SSH_KEYGEN="$STUBS/sshkeygen" \
     GROWPART="$STUBS/growpart" RESIZE2FS="$STUBS/resize2fs" FINDMNT="$STUBS/findmnt" LSBLK="$STUBS/lsblk" \
@@ -835,7 +833,7 @@ auto() { grep -m1 '^autoconnect=' "$1" | cut -d= -f2; }
   put_file "HOTSPOT_SSID=$(printf 's%.0s' {1..33})\nHOTSPOT_PASSWORD=hotspot pass\n"
   run_fb
   grep -q 'NOT APPLIED: HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
-  ! grep -q 'set HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
+  run ! grep -q 'set HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
 }
 
 @test "firstboot hotspot: a bad hotspot password is skipped; the other keys still apply" {

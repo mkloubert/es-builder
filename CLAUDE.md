@@ -1,9 +1,11 @@
 # CLAUDE.md — EmuStation Builder
 
-Bash builder that makes ready-to-boot EmulationStation images (Debian 13 "trixie" + RetroPie +
+Bash builder that makes ready-to-boot EmulationStation images (Debian 12 "bookworm" + RetroPie +
 EpicNoir theme) for the **Raspberry Pi 4** and for **UEFI VMs (amd64/arm64)**. Each image contains a
 Go web UI (`webui/`) on HTTPS port 11944 to manage ROMs, BIOS files, controllers and the system.
-`README.md` is the user guide. The specs in `docs/superpowers/specs/` are the binding design.
+Our system files (web UI, root helpers, units, `/etc` configs) are one Debian package,
+`emulationstation-system`, shipped in an update bundle (`.esu`); every image build installs it from
+that bundle (spec `2026-12-17-update-bundle-design.md`). `README.md` is the user guide. The specs in `docs/superpowers/specs/` are the binding design.
 
 ## Hard rules (always)
 
@@ -18,16 +20,18 @@ Go web UI (`webui/`) on HTTPS port 11944 to manage ROMs, BIOS files, controllers
    `scripts/check-license-headers.sh` decides which files need the header. Markdown, JSON,
    go.mod/go.sum, `app.css`, fixtures and testdata do not.
 4. **Ports.** Only TCP 11911 (SSH) and 11944 (web UI, HTTPS only) may be open, plus ping. Do not
-   add ports, listeners or services that are reachable from outside.
+   add ports, listeners or services that are reachable from outside. Exception: DHCP (UDP 67) and
+   DNS (53, only for 10.42.0.0/24) on `wlan0` for the hotspot (spec 2026-12-17-wifi-hotspot-design.md).
 5. **Names.** The user, home, units and paths use `emulationstation`. Never use "emulatorstation".
    The product name is "EmuStation Builder", and `SOURCE_URL` defaults to
    `https://github.com/mkloubert/es-builder`.
 6. **Secrets.** Never write passwords into an image as plain text. The one exception is the
    ScreenScraper password, which is stored in `web.conf` (mode 0600) by design. The web password is
    stored only as a hash (`WEB_PASSWORD_HASH`). `builder/lib/webconf.sh` makes the build fail if the
-   plain web password appears in `web.conf`. The second plain secret by design is the SSH deploy
-   key for web UI updates (`/home/emulationstation/.ssh/webui-update`, mode 0600). Never put
-   `secrets/` (the CA key) into an image.
+   plain web password appears in `web.conf`. Never put `secrets/` (the CA key), the bundle signing
+   key (`UPDATE_SIGNING_KEY`, kept outside the repository and never put into a container) or any
+   other private key into an image or a package. The package never holds device data (passwords,
+   keys, TLS files, Wi-Fi profiles, `web.conf` values, `signers/device`).
 7. **Spec first.** For new features or changes to behaviour, change or add a spec in
    `docs/superpowers/specs/` first, then a plan in `docs/superpowers/plans/`. If the code and the
    spec disagree, the spec wins, unless the owner decides otherwise.
@@ -50,6 +54,8 @@ cp build.conf.example build.conf   # once; set USER_PASSWORD (required)
 ./build.sh rpi4                    # also: vm-amd64 | vm-arm64 | all | cert
 ./build.sh rpi4 --rebuild-base     # ignore the cached base layer
 ./build.sh vm-amd64 --base-only    # build only the base layer
+./build.sh bundle rpi4             # only the update bundle out/emustation-<target>-<version>.esu
+./build.sh sign out/emustation-rpi4-<version>.esu   # sign a bundle on the host (UPDATE_SIGNING_KEY)
 
 # Static checks of a finished image (read only)
 test/rpi4-static.sh --stage app out/emulationstation-rpi4-<date>.img.xz
@@ -66,7 +72,8 @@ Quick checks on the host, if the tools are installed:
 bats test/bats                                   # or a single file: bats test/bats/priv.bats
 (cd webui && go vet ./... && go test -race -count=1 ./...)
 gofmt -l webui                                   # must print nothing
-scripts/check-license-headers.sh                 # prints files without a header
+scripts/check-license-headers.sh                 # prints files without the full header
+scripts/check-old-paths.sh                       # prints files that still name /usr/local paths
 ```
 
 `./build.sh test` is the reference. Tests that pass only on the host are not enough.
@@ -78,12 +85,19 @@ build.sh                  host entry (Linux/macOS, **Bash 3.2 compatible**): con
 builder/Dockerfile        builder container (pins GO_VERSION, TAILWIND_VERSION + sha256)
 builder/run.sh            container entry (Bash 5): runs the steps, lock, signals, tests
 builder/steps/NN-*.sh     10-fetch → 20-prepare-image → 30-provision-base → 40-provision-app → 50-finalize; cert.sh
-builder/lib/*.sh          shared functions (config, cache, chroot, image, tls, webconf, log)
+builder/lib/*.sh          shared functions (config, cache, chroot, image, tls, webconf, log, package, bundle)
+builder/bundle-*.sh       bundle dependencies (Debian 12 container) and install into the chroot
+builder/bundle-images.txt pinned container images of `./build.sh bundle` (debian:bookworm digest, Raspberry Pi key sha256)
 builder/host/detect.sh    host OS/arch detection
-provision/common/         scripts that run in the chroot: base-NN-*.sh (base layer), app-NN-*.sh (app layer)
+provision/common/         scripts that run in the chroot: base-NN-*.sh (base layer), app-NN-*.sh (image-only device data)
 provision/{rpi4,vm}/      per-target base scripts + modules.list (RetroPie modules)
-overlay/                  files copied 1:1 into the image (systemd, nftables, fail2ban, sshd, sudoers, helpers)
-overlay/usr/local/lib/emulationstation/priv   the only root helper of the web UI (sudo NOPASSWD)
+package/                  the package tree: DEBIAN/ (control.in, preinst, postinst, prerm, postrm), etc/, lib/systemd/system/, usr/
+package/usr/lib/emulationstation/priv   the only root helper of the web UI (sudo NOPASSWD); installed as /usr/lib/emulationstation/priv
+package/usr/lib/emulationstation/provision/   generic provisioning, run by postinst (run.sh, lib.sh, NN-*.sh, migrate.sh)
+package/usr/lib/emulationstation/esu.sh   checks and installs bundles (also used by step 40)
+package/base-packages/<target>.list   packages of the base layer (dpkg status stanzas, sorted; for ./build.sh bundle)
+package/update-signers    release signers, installed as /etc/emulationstation-system/signers/release
+overlay/boot-template/    the only overlay left: emulationstation.txt.example for the boot partition
 controllers/templates/    ES input templates; controllers/custom/ = owner's own exports (not checked)
 webui/                    Go module "emulationstation/webui"; cmd/emulationstation-web + internal/*
 test/bats/, test/fixtures/, test/lib/   bats tests + stubs/fixtures; *-static.sh / vm-smoke.sh image tests
@@ -97,10 +111,14 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
   `provision/common/base-*.sh`, `provision/<kind>/base-*.sh`, `provision/<kind>/modules.list`,
   `builder/steps/30-provision-base.sh`, the image checksum, `RETROPIE_SETUP_REF`, `XPADNEO_REF` and
   the target (`builder/lib/cache.sh: cache_key`).
-- **App layer** (fast): `app-*.sh` and the overlay are applied again on every build.
-- **Rule:** a new package or setting goes into an `app-*.sh` script (with `apt-get update` first)
-  unless it truly belongs in the base layer. Any change to a base file invalidates the cache and
-  costs hours. Example: `jq` is installed in `app-30-webui.sh` for exactly this reason.
+- **App layer** (fast): the bundle (package + dependencies) is installed, then the image-only
+  `app-*.sh` scripts write the device data. Both run again on every build.
+- **Rule:** a new Debian package goes into `pkg_depends` in `builder/lib/package.sh` (the package's
+  `Depends`, shipped in the bundle), and a new file or setting goes into `package/` or a
+  `package/.../provision/NN-*.sh` script, unless it is device data (then an image-only `app-*.sh`) or
+  truly belongs in the base layer. Image-only `app-*.sh` scripts install no packages (exceptions:
+  `app-05` installs `locales`, `app-10` purges the listening services). Any change to a base file
+  invalidates the cache and costs hours.
 
 ### Web UI (`webui/`)
 
@@ -111,13 +129,15 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
   `tailwindcss -i assets/input.css -o internal/web/static/app.css --minify`
   (see `webui/scripts/build.sh`). It must exist before `go build` or `go test`.
 - Packages: `auth` (Basic Auth + ban after 5 failures), `config` (web.conf), `web` (handlers, SSE,
-  gzip), `jobs` (background jobs with progress), `update` (self-update: tags, URL check, clone,
-  build, health check; its own `Runner`), `roms` (staging/commit of uploads), `usb` (stick
+  gzip), `jobs` (background jobs with progress), `bundle` (check of an `.esu` bundle, staging
+  paths, status file), `release` (online check of the GitHub releases, download), `roms` (staging/commit of uploads), `usb` (stick
   import), `gamelist`, `names` (name cleaning), `systems` (es_systems.cfg), `scrape` (Skyscraper),
-  `bios`, `controllers`, `bluetooth` (D-Bus), `es` (start/stop ES), `priv` (calls the root helper),
-  `sysinfo`.
+  `bios`, `controllers`, `bluetooth` (D-Bus), `es` (start/stop ES), `network` (Wi-Fi/hotspot
+  settings), `priv` (calls the root helper), `sysinfo`.
 - Dependencies: only `golang.org/x/crypto` and `github.com/godbus/dbus/v5`. Add new modules only
   when there is a strong reason.
+- The binary is `/usr/bin/emulationstation-web` (was `/usr/local/bin`; the Go code keeps a fallback to
+  the old helper path for old images).
 - Config: `/etc/emulationstation-web/web.conf` (KEY=VALUE, mode 0600, owned by `emulationstation`).
   A new key needs a Go default in `internal/config`, must be written back by the save code, and
   must be documented in the README.
@@ -126,17 +146,27 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
 
 ### Root helper (`priv`)
 
-- It is the only way the web UI does root work: `sudo /usr/local/lib/emulationstation/priv <cmd>`.
+- It is the only way the web UI does root work: `sudo /usr/lib/emulationstation/priv <cmd>`.
   The commands are `reboot`, `poweroff`, `apt-update`, `apt-upgrade`, `journal`, `usb-list`,
-  `usb-mount`, `usb-umount`, and others (see the `case` in the file).
+  `usb-mount`, `usb-umount`, `wifi-show`, `wifi-set`, and others (see the `case` in the file).
 - Treat every argument as hostile. Check it with strict regexes, check it again inside the helper
   (never trust the caller), and use no `eval`. Never follow symlinks in paths the web user can
   change.
-- `webui-install` (web UI self-update) is a root script in the same folder. The web UI never runs
-  it. `priv webui-install <version>` checks the staged binary and starts the script with
-  `systemd-run` as a transient unit. The script is not in sudoers and runs only from systemd.
-- Exit codes: 0 ok, 1 action failed, 2 bad input or not allowed, 3 could not read state (e.g.
-  the device list).
+- Root scripts in `/usr/lib/emulationstation/` that the web UI never runs: `update-install` and
+  `wifi-apply`. They are not in sudoers and run only from systemd. `priv update-install` (no
+  argument, any argument is exit 2) copies the staged bundle to a root-only folder, checks it again
+  with `esu.sh` and starts `update-install` with `systemd-run` as the transient unit
+  `emulationstation-update`. `priv wifi-set` starts `wifi-apply` the same way. Over SSH root can
+  run `update-install --file <bundle.esu>` (it starts the same unit and waits).
+- Exit codes: 0 ok, 1 action failed (for `update-install`: busy or could not start), 2 bad input or
+  not allowed (for `update-install`: bad bundle), 3 could not read state (e.g. the device list).
+- **Root code and folders of the web user (spec 4.3 rule 5).** On a live device root never writes,
+  removes, chmods or chowns inside a folder the web user owns (`/etc/emulationstation-web`,
+  `/home/emulationstation`, `/opt/retropie/configs/all`, `/run/emulationstation`,
+  `/var/lib/emulationstation-web`). Such work runs as the web user (`runuser -u emulationstation`,
+  in the package scripts `pv_as_user`, `pv_user_write`, `pv_user_read`, `pv_user_chmod`). Root
+  `chown` to the web user happens only in the image chroot. Live or chroot is decided fail-closed
+  (`pv_live`). Data from such a folder that root trusts must be proven root-made (see `migrate.sh`).
 - A new command needs bats tests in `test/bats/priv.bats` with stubs. Do not change sudoers (the
   helper is already allowed). `visudo -cf` runs in the tests.
 
@@ -152,6 +182,17 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
   Bash 5 is fine.
 - **Provisioning scripts** must be idempotent, use `PROVISION_ROOT`/`BUILD_ENV`/… overrides so
   bats can test them without a chroot, and never ask for input (stdin is `/dev/null`).
+- **Package scripts** (`package/DEBIAN/*`, `package/usr/lib/emulationstation/provision/*`) run as
+  root on live devices and in the image chroot. `postinst` never writes device data, never calls
+  `apt-get`, is idempotent and fails on any error. Test overrides are honoured only when not run
+  as root: `CHOWN`, `RUNUSER`, `PV_TEST_*`, `PV_DETECT_VIRT`, `PV_SYSTEMD_DIR` (the provisioning
+  scripts), `PROVISION_RUN` and `PROVISION_MIGRATE` (`postinst`) and `PKG_TEST_*`
+  (`preinst`/`postrm`); `postinst` also removes them from the environment of the scripts it
+  starts. Two are read even as root: `PROVISION_ROOT` (`postinst` always starts the scripts with
+  `PROVISION_ROOT=`, empty) and `PV_CHROOT` (for a run by hand in a chroot; `postinst` removes
+  it). So a value from outside never counts when dpkg runs the scripts. Old paths (`/usr/local/...`) may only appear in the files
+  allowed by `scripts/check-old-paths.sh`. A conffile that a later version drops or renames needs
+  `dpkg-maintscript-helper rm_conffile`/`mv_conffile` (see the comment in `postinst`).
 - **Go:** gofmt, `go vet`, table tests. Tests use temp folders and injected functions or
   interfaces instead of real system calls, e.g. `statfs`, the priv runner, `listROMs`, `openZip`.
   Write files with a temp file + rename. Never follow symlinks from user data (uploads, USB stick).
@@ -174,22 +215,57 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
 
 ## Gotchas
 
-- RetroPie does not officially support trixie. A module that fails is skipped and listed in
+- A RetroPie module that fails to build or install is skipped and listed in
   `out/build-report.txt`. Do not "fix" this by hiding the failure.
-- `50-finalize.sh` copies the in-image report lines into `out/build-report.txt`. A new report line
-  in the image must use that path to reach the owner.
+- `50-finalize.sh` copies the in-image report lines
+  (`/var/lib/emulationstation-system/build-report.txt`) into `out/build-report.txt`. A new report
+  line in the image must use that path to reach the owner.
+- Device state lives in `/var/lib/emulationstation-system/` (`firstboot.conf`, `build-report.txt`,
+  `update/current.esu`); `/usr` holds only package files.
+- The firewall is `/etc/emulationstation-system/nftables.conf` (a conffile). A drop-in for
+  `nftables.service` loads it; `/etc/nftables.conf` belongs to the `nftables` package.
+- Update bundle (spec `2026-12-17-update-bundle-design.md`): `build.conf` keys `UPDATE_URL` (only
+  `https://github.com/<owner>/<repo>` or empty), `UPDATE_SIGNERS` (device signers, installed as
+  `/etc/emulationstation-system/signers/device`), `UPDATE_SIGNING_KEY` (host only), `BUNDLE_SUFFIX`
+  (version `X.Y.Z+<suffix>`). The version comes from the highest `webui-vX.Y.Z` tag. After a full
+  build, copy `out/base-packages-<target>.list` to `package/base-packages/` (the owner commits it).
+- Old images (before the package) are moved on the first install: `preinst` keeps the old `/etc`
+  files as `*.pre-package` (`postrm abort-install` puts them back), and `migrate.sh` moves units,
+  device files and the old signers file and removes the old `/usr/local` files and the deploy key.
 - The builder container writes as root into the bind mounts. `owner_fix` in `builder/run.sh`
   gives the files back to the host user, so new output directories must be passed to it.
 - Only one build at a time, because of the flock on the cache volume `emulationstation-cache`.
-- Self-update (spec `2026-11-02-webui-self-update-design.md`): `build.conf` keys `WEBUI_UPDATE_URL`,
-  `WEBUI_UPDATE_SIGNERS`, `WEBUI_UPDATE_SSH_KEY`, `WEBUI_UPDATE_KNOWN_HOSTS` become the `web.conf`
-  keys `UPDATE_URL`, `UPDATE_SIGNERS_FILE`, `UPDATE_SSH_KEY_FILE`, `UPDATE_KNOWN_HOSTS_FILE`. The
-  URL rules exist twice and must stay equal: `webui/internal/update/url.go` and
-  `config_check_update_url` in `builder/lib/config.sh` (both are tested with the same rows). The
-  version comes from the highest `webui-vX.Y.Z` tag (`app_web_version` in step 40). Key files live
-  in `update-keys/` (git-ignored).
+- The git self-update of the web UI is gone (no `webui-install`, no `internal/update`, no deploy
+  key). Old `build.conf` keys `WEBUI_UPDATE_SIGNERS` (read as `UPDATE_SIGNERS`, with a warning),
+  `WEBUI_UPDATE_URL`, `WEBUI_UPDATE_SSH_KEY` and `WEBUI_UPDATE_KNOWN_HOSTS` (ignored, with a
+  warning) are not used. The `web.conf` keys `UPDATE_SSH_KEY_FILE`, `UPDATE_KNOWN_HOSTS_FILE` and
+  `UPDATE_SIGNERS_FILE` are ignored when read and dropped when saved; only `UPDATE_URL` is left.
+  The URL rules exist twice and must stay equal: `config_check_update_url` in
+  `builder/lib/config.sh` and `webui/internal/release/url.go` (same test rows). Key files live in
+  `update-keys/` (git-ignored). `migrate.sh` keeps `webui-install` in `OLD_LIB_FILES` on purpose
+  (cleanup of old images).
+- Updates are signed bundles: web UI upload, USB stick (`*.esu` in the root folder) or the online
+  check (every 4 h; GitHub releases API, assets `emustation-<target>-<version>.esu`, HTTPS only,
+  redirects only to GitHub hosts, max 300 MB) stage `incoming.esu`; `priv update-install` and the
+  root script `update-install` install it, run the health check (120 s) and roll back to
+  `current.esu` (no signature check on the rollback, it is the device's own bundle). Status file
+  `/run/emulationstation/update.status` (`running|ok|rolled-back|failed <version>`) is written by
+  root **as the web user** (`runuser`, temp file + `mv -T`). Rulings of plan 15 to keep: the
+  `systemd-run` call has no namespace options (`RootDirectory=`, `PrivateMounts=` …), because the
+  provisioning scripts find the image chroot with `systemd-detect-virt --chroot`; `priv` makes
+  `/var/lib/emulationstation-system/update/` (0700) when it is missing; only newer versions are
+  accepted, the rollback is the only downgrade; the UI shows "Restart the device to finish the
+  update." after every ok. No plain `.deb` upload and no unsigned bundles, on purpose.
+- Workflows (`.github/workflows/`): `test.yml` runs `./build.sh test` on push and pull request;
+  `release.yml` runs on tags `webui-vX.Y.Z` (test, bundle matrix, then one `release` job in the
+  environment `release` that signs with the secret `UPDATE_SIGNING_KEY` and makes the GitHub
+  release). Every `uses:` is pinned to a 40-character commit SHA, `permissions: contents: read` at
+  the top and `write` only in `release`. The checks are `scripts/check-workflows.sh` (pins,
+  permissions) and `scripts/check-release-tag.sh` (tag format, tag = built commit, exactly three
+  bundles); `scripts/check-old-paths.sh` finds old `/usr/local` paths. `./build.sh bundle` refuses
+  version `0.0.0` on a tag build, and the CI checkout needs `fetch-depth: 0`.
 - A new web UI version must start with an old `web.conf` and must check that a `priv` command
-  exists before it uses it. Self-update runs new code on old images.
+  exists before it uses it. An update runs new code on old images.
 - The boot partition file `emulationstation.txt` (see `overlay/boot-template/`) is read by
   `firstboot` at **every** boot, then renamed to `emulationstation.txt.applied` with passwords
   masked. A new key there needs parsing, validation, masking (if secret) and tests

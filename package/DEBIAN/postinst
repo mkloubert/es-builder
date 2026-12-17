@@ -1,0 +1,63 @@
+#!/bin/bash
+# EmuStation Builder
+# Copyright (C) 2026  Marcel Joachim Kloubert
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# postinst configure [old-version] : runs the provisioning script of the package on this system
+# (PROVISION_ROOT empty), with the target from the control field X-Emustation-Target and the old
+# version (empty on the first install) as PKG_PREV_VERSION. The script is part of the package: when
+# it is missing, or when it fails, postinst fails, so dpkg marks the package as not configured.
+# First install (no old version): before that, migrate.sh moves an image from before the package
+# to the new paths (spec 4.10; it does nothing on an image without the old folder in /usr/local).
+# Other actions do nothing. It never writes device data and never calls apt-get.
+# The test overrides of the scripts (CHOWN, RUNUSER, PV_TEST_LIVE, PV_DETECT_VIRT, PV_SYSTEMD_DIR,
+# PV_TEST_ROOT_UID, PV_TEST_SIGNERS_UID), PV_TMP (the scripts make their own temp folder) and
+# PV_CHROOT (only a run by hand sets it) are removed from the environment.
+# PROVISION_RUN and PROVISION_MIGRATE (tests only, honoured only when not run as root): other paths
+# of the scripts.
+set -e
+
+# Conffiles that a later version drops or renames: add the calls here, before "case", for example
+#   dpkg-maintscript-helper rm_conffile /etc/x/old.conf 1.4.0~ -- "$@"
+#   dpkg-maintscript-helper mv_conffile /etc/x/old.conf /etc/x/new.conf 1.4.0~ -- "$@"
+# The same lines must go into preinst, prerm and postrm (see dpkg-maintscript-helper(1)).
+# The list is empty for now.
+
+case "${1-}" in
+  configure)
+    run=/usr/lib/emulationstation/provision/run.sh
+    migrate=/usr/lib/emulationstation/provision/migrate.sh
+    if [ "$(id -u)" -ne 0 ]; then
+      run=${PROVISION_RUN:-$run}
+      migrate=${PROVISION_MIGRATE:-$migrate}
+    fi
+    if [ ! -x "$run" ]; then
+      echo "emulationstation-system: $run is missing or not executable. The package is broken." >&2
+      exit 1
+    fi
+    target=$(dpkg-query -W -f='${X-Emustation-Target}' emulationstation-system)
+    if [ -z "${2-}" ]; then
+      if [ ! -x "$migrate" ]; then
+        echo "emulationstation-system: $migrate is missing or not executable. The package is broken." >&2
+        exit 1
+      fi
+      env -u CHOWN -u RUNUSER -u PV_TEST_LIVE -u PROVISION_RUN -u PROVISION_MIGRATE -u PV_CHROOT -u PV_DETECT_VIRT -u PV_SYSTEMD_DIR -u PV_TEST_ROOT_UID -u PV_TEST_SIGNERS_UID -u PV_TMP PROVISION_ROOT= \
+        EMUSTATION_TARGET="$target" "$migrate"
+    fi
+    env -u CHOWN -u RUNUSER -u PV_TEST_LIVE -u PROVISION_RUN -u PROVISION_MIGRATE -u PV_CHROOT -u PV_DETECT_VIRT -u PV_SYSTEMD_DIR -u PV_TEST_ROOT_UID -u PV_TEST_SIGNERS_UID -u PV_TMP PROVISION_ROOT= \
+      EMUSTATION_TARGET="$target" PKG_PREV_VERSION="${2-}" "$run"
+    ;;
+esac
+exit 0

@@ -15,11 +15,20 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# Step 40: provision the app layer. Copies the final base layer to the work image
-# ($CACHE_DIR/work/<target>.img), mounts it, copies overlay/ into the root, stages provision/,
-# controllers/ and the build values in /root/provision, runs provision/common/app-*.sh and then
-# provision/<kind>/app-*.sh (each sorted) in the chroot, removes /root/provision and unmounts.
-# The work image is finished by later steps (Task 11).
+# Step 40: provision the app layer (spec 2026-12-17-update-bundle-design.md 4.8). Copies the final
+# base layer to the work image ($CACHE_DIR/work/<target>.img) and mounts it, then:
+#  1. writes the base package list out/base-packages-<target>.list (before anything is installed),
+#  2. stages provision/, controllers/, the bundle scripts and the build values in /root/provision,
+#     and installs the TLS files (device data),
+#  3. builds the web binary and the package emulationstation-system (.deb),
+#  4. downloads the missing dependencies with apt in the chroot (bundle-deps.sh, needs internet)
+#     and writes the unsigned bundle out/emustation-<target>-<version>.esu,
+#  5. installs the bundle in the chroot with the checks of esu.sh (bundle-install.sh); the package's
+#     postinst runs the package provisioning; the bundle is kept as
+#     /var/lib/emulationstation-system/update/current.esu,
+#  6. copies overlay/ (boot-template/) and runs the image-only scripts provision/common/app-*.sh and
+#     provision/<kind>/app-*.sh (each sorted) in the chroot for the device data,
+# then removes /root/provision and unmounts. The work image is finished by later steps.
 # Usage: bash builder/steps/40-provision-app.sh <rpi4|vm-amd64|vm-arm64>; configuration from $BUILD_CONFIG.
 #
 # Secrets (ruling R18): passwords and keys are never passed as command-line arguments or
@@ -41,11 +50,15 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$ROOT/builder/lib/cache.sh"
 # shellcheck source=builder/lib/tls.sh
 . "$ROOT/builder/lib/tls.sh"
+# shellcheck source=builder/lib/package.sh
+. "$ROOT/builder/lib/package.sh"
+# shellcheck source=builder/lib/bundle.sh
+. "$ROOT/builder/lib/bundle.sh"
 
 # Values the app scripts may need (all CFG_* keys without the upstream pins and image URLs).
 APP_ENV_KEYS="USER_PASSWORD USER_SSH_PUBKEY WEB_USER WEB_PASSWORD SCREENSCRAPER_USER \
 SCREENSCRAPER_PASSWORD HOSTNAME LOCALE TIMEZONE KEYMAP WIFI_SSID WIFI_PASSWORD WIFI_COUNTRY \
-WIFI_MODE HOTSPOT_SSID HOTSPOT_PASSWORD TLS_EXTRA_SANS SOURCE_URL ES_AUTOSTART WEBUI_UPDATE_URL"
+WIFI_MODE HOTSPOT_SSID HOTSPOT_PASSWORD TLS_EXTRA_SANS SOURCE_URL ES_AUTOSTART UPDATE_URL"
 
 # app_write_env <file> : KEY="VALUE" lines, mode 0600 from the start. Values are always
 # quoted: config_load removes exactly one pair of quotes, so a value that itself starts and
@@ -77,14 +90,16 @@ app_shred_env() {
   fi
 }
 
-# app_copy_overlay <overlay-dir> <root> : copies the tree with owner root:root and the modes of
+# app_copy_overlay <dir> <root> : copies the tree with owner root:root and the modes of
 # the repository files. Existing directories in the target keep their owner and mode.
+# Existing directory symlinks in the target stay (/lib is a link to /usr/lib on Debian 12 and
+# Raspberry Pi OS 12, and the package tree has a lib/ folder).
 # (tar: the repository checkout may belong to another user.)
 app_copy_overlay() {
   local src=$1 dst=$2
   [ -d "$src" ] || die "overlay directory is missing: $src"
-  tar -C "$src" --owner=0 --group=0 --numeric-owner -cf - . |
-    tar -C "$dst" --no-overwrite-dir --numeric-owner -xpf -
+  tar -C "$src" --owner=0 --group=0 --numeric-owner --exclude=./update-signers -cf - . |
+    tar -C "$dst" --no-overwrite-dir --keep-directory-symlink --numeric-owner -xpf -
 }
 
 # app_stage_provision <root> <kind> : <root>/root/provision with the scripts, the lib, build.env and
@@ -114,29 +129,27 @@ app_stage_provision() {
   app_stage_webui_custom "$ROOT/webui-custom" "$prov/webui-custom"
   app_stage_update_files "$prov/update-files"
   cp "$ROOT/builder/lib/log.sh" "$ROOT/builder/lib/config.sh" "$ROOT/builder/lib/webconf.sh" "$prov/lib/"
+  # the bundle scripts (dependencies and install in the chroot) with their libraries
+  cp "$ROOT/builder/bundle-deps.sh" "$ROOT/builder/bundle-install.sh" "$prov/"
+  cp "$ROOT/builder/lib/bundle.sh" "$ROOT/package/usr/lib/emulationstation/esu.sh" "$prov/lib/"
   app_write_env "$prov/build.env"
 }
 
-# app_stage_update_files <dst> : copies the files of the self-update options (CFG_WEBUI_UPDATE_SIGNERS,
-# _SSH_KEY, _KNOWN_HOSTS) to <dst>/signers, <dst>/ssh-key and <dst>/known_hosts for app-30-webui.sh.
-# Only files that are set are copied. The paths are relative to the repository (config.sh checked
-# them). The folder is 0700 and the files keep no owner. It is removed with the provision folder.
+# app_stage_update_files <dst> : copies the device signers file (CFG_UPDATE_SIGNERS) to <dst>/signers
+# for app-30-webui.sh, which installs it as /etc/emulationstation-system/signers/device. Only a
+# file that is set is copied. The path is relative to the repository (config.sh checked it). The
+# folder is 0700 and the file keeps no owner. It is removed with the provision folder.
 app_stage_update_files() {
-  local dst=${1:?} pair key name f
+  local dst=${1:?} f=${CFG_UPDATE_SIGNERS-}
   mkdir -p "$dst"
   chmod 0700 "$dst"
-  for pair in "WEBUI_UPDATE_SIGNERS:signers" "WEBUI_UPDATE_SSH_KEY:ssh-key" "WEBUI_UPDATE_KNOWN_HOSTS:known_hosts"; do
-    key=CFG_${pair%%:*}
-    name=${pair#*:}
-    f=${!key-}
-    [ -n "$f" ] || continue
-    f=${f#"$ROOT"/}
-    if [ ! -f "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then
-      die "${pair%%:*}: not a regular file: $f"
-    fi
-    cp -- "$ROOT/$f" "$dst/$name"
-    chmod 0600 "$dst/$name"
-  done
+  [ -n "$f" ] || return 0
+  f=${f#"$ROOT"/}
+  if [ ! -f "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then
+    die "UPDATE_SIGNERS: not a regular file: $f"
+  fi
+  cp -- "$ROOT/$f" "$dst/signers"
+  chmod 0600 "$dst/signers"
 }
 
 # app_stage_webui_custom <src> <dst> : copies templates/ and static/ of the custom web UI folder
@@ -177,29 +190,6 @@ app_stage_webui_custom() {
   done
 }
 
-# app_build_web_and_tls <arch> [kind] : runs on the build host (builder container) after the overlay is
-# copied and before the chroot scripts.
-#  - builds the web binary for <arch> (arm64|amd64) with webui/scripts/build.sh (from a temporary
-#    copy of webui/, see app_build_web) into
-#    $OUT_TMP (default $ROOT/out/tmp) and installs it as $TARGET_MNT/usr/local/bin/emulationstation-web (0755),
-#  - makes (or reuses) the local CA in $ROOT/secrets, issues the server certificate for
-#    the host name into a temporary directory and installs server.key/server.crt in
-#    $TARGET_MNT/etc/emulationstation-web/tls,
-#  - copies the CA certificate (not the key) to $ROOT/out/emulationstation-ca.crt.
-# Owner and mode of the web files are set later by provision/common/app-30-webui.sh in the chroot
-# (the user emulationstation does not exist on the host). The CA key is never copied to the target.
-# app_web_version <repo> : prints the web UI version x.y.z from the highest tag webui-vX.Y.Z that
-# is reachable from HEAD. Prints 0.0.0 if there is no tag or no git repository. Never fails.
-# safe.directory is needed because the repository is a bind mount owned by another user.
-app_web_version() {
-  local repo=${1:?} re='^webui-v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$' v=""
-  if [ -e "$repo/.git" ]; then
-    v=$(git -c safe.directory="$repo" -C "$repo" tag --merged HEAD --list 'webui-v*' 2>/dev/null |
-      grep -E "$re" | sed 's/^webui-v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1) || v=""
-  fi
-  printf '%s\n' "${v:-0.0.0}"
-}
-
 # app_build_web <arch> <out> : builds the web binary from a temporary copy of webui/. The build
 # writes internal/web/static/app.css; in the repository (a bind mount) that file would then belong
 # to root on a Linux host, and a later local build would fail.
@@ -214,7 +204,7 @@ app_build_web() {
   if [ -d "$ROOT/webui-custom/templates" ]; then
     cp -a "$ROOT/webui-custom/templates/." "$src/custom/templates/"
   fi
-  sh "$src/scripts/build.sh" "$arch" "$out" "$(app_web_version "$ROOT")" ||
+  sh "$src/scripts/build.sh" "$arch" "$out" "$(pkg_version_base "$ROOT")" ||
     die "Building the web service failed (webui/scripts/build.sh $arch)"
   rm -rf "${src:?}"
 }
@@ -230,14 +220,17 @@ app_tls_sans() {
   printf '%s' "$sans"
 }
 
-app_build_web_and_tls() {
-  local arch=${1:?} kind=${2:-} tmp="${OUT_TMP:-$ROOT/out/tmp}" tlsdir tls_tmp
+# app_install_tls <kind> : runs on the build host (builder container) before the package is installed.
+# Makes (or reuses) the local CA in $ROOT/secrets, issues the server certificate for the host name
+# into a temporary directory and installs server.key/server.crt in
+# $TARGET_MNT/etc/emulationstation-web/tls; copies the CA certificate (not the key) to
+# $ROOT/out/emulationstation-ca.crt. The package (provision/30-webui.sh) and app-30-webui.sh give
+# the files to the web user (the user emulationstation does not exist on the host). The CA key is
+# never copied to the target.
+app_install_tls() {
+  local kind=${1:?} tmp="${OUT_TMP:-$ROOT/out/tmp}" tlsdir tls_tmp
   local etc="${TARGET_MNT:?}/etc/emulationstation-web"
   mkdir -p "$tmp" "$ROOT/out"
-  log_info "Building the web service for $arch"
-  app_build_web "$arch" "$tmp/emulationstation-web-$arch"
-  install -D -m 0755 -o root -g root "$tmp/emulationstation-web-$arch" "$TARGET_MNT/usr/local/bin/emulationstation-web"
-
   tls_ensure_ca "$ROOT/secrets"
   tls_tmp=$(mktemp -d "$tmp/tls.XXXXXX")
   tlsdir="$tls_tmp/out"
@@ -251,9 +244,157 @@ app_build_web_and_tls() {
   log_info "CA certificate for your browser or OS: out/emulationstation-ca.crt"
 }
 
+# app_build_deb <target> <arch> <dir> : builds the web binary for <arch> and the package
+# emulationstation-system in <dir>. Sets APP_VERSION (pkg_version) and APP_DEB (the .deb path).
+app_build_deb() {
+  local target=${1:?} arch=${2:?} dir=${3:?} bin
+  bin="$dir/emulationstation-web-$arch"
+  log_info "Building the web service for $arch"
+  app_build_web "$arch" "$bin"
+  APP_VERSION=$(pkg_version "$ROOT") || die "Bad package version (check BUNDLE_SUFFIX)"
+  rm -rf "${dir:?}/tree"
+  pkg_tree "$target" "$bin" "$dir/tree" || die "Building the package tree failed"
+  APP_DEB="$dir/emulationstation-system_${APP_VERSION}_$(pkg_arch "$target").deb"
+  pkg_build "$dir/tree" "$APP_DEB" || die "Building the package failed"
+  rm -rf "${dir:?}/tree"
+  log_info "Package: ${APP_DEB##*/}"
+}
+
+# app_base_list <target> : writes out/base-packages-<target>.list from the work image, before the
+# package is installed, without the packages that app-10-security.sh purges
+# (provision/common/purged-packages.list; a finished image does not have them). Sets
+# APP_BASE_LIST to the list that the dependencies use: the committed
+# package/base-packages/<target>.list when it has packages (a warning when it differs from the new
+# list), else the new list (with a hint to commit it; also when the committed list has the old
+# format).
+app_base_list() {
+  local target=${1:?} out="${OUT_DIR:-$ROOT/out}" fresh committed
+  fresh="$out/base-packages-$target.list"
+  committed="$ROOT/package/base-packages/$target.list"
+  mkdir -p "$out"
+  bundle_base_list "${TARGET_MNT:?}" "$fresh" || die "Could not list the packages of the base layer"
+  local purged
+  purged=$(mktemp "$out/purged.XXXXXX")
+  app_purge_closure "$ROOT/provision/common/purged-packages.list" "$purged" ||
+    { rm -f "$purged"; die "Could not find the packages that app-10 removes"; }
+  bundle_list_without "$fresh" "$purged" || { rm -f "$purged"; die "Could not remove the purged packages from the base list"; }
+  rm -f "$purged"
+  log_info "Base package list: out/base-packages-$target.list"
+  if bundle_list_old "$committed"; then
+    APP_BASE_LIST=$fresh
+    log_warn "package/base-packages/$target.list: $BUNDLE_LIST_OLD_MSG This build uses the new list out/base-packages-$target.list."
+  elif bundle_list_ready "$committed"; then
+    APP_BASE_LIST=$committed
+    if ! bundle_lists_same "$committed" "$fresh"; then
+      log_warn "The base layer differs from package/base-packages/$target.list. The bundle uses the committed list. If the new base layer is the one to release, copy out/base-packages-$target.list to package/base-packages/$target.list and commit it."
+    fi
+  else
+    APP_BASE_LIST=$fresh
+    log_warn "package/base-packages/$target.list has no packages yet, so this build uses the new list. Copy out/base-packages-$target.list to package/base-packages/$target.list and commit it (./build.sh bundle needs it)."
+  fi
+}
+
+# app_purge_closure <names-file> <out> : writes to <out> the names of <names-file> and every package
+# that apt removes with them in the image (apt-get -s purge in the chroot; it changes nothing). app-10
+# purges these packages, so the base list must not hold them: for example nfs-common goes away with
+# rpcbind on Raspberry Pi OS, and a base list that keeps nfs-common without rpcbind is broken for apt.
+app_purge_closure() {
+  local names=${1:?} out=${2:?} pnames=()
+  mapfile -t pnames < <(grep -Ev '^[[:space:]]*(#|$)' "$names" | awk '{print $1}')
+  {
+    if [ "${#pnames[@]}" -gt 0 ]; then
+      printf '%s\n' "${pnames[@]}"
+      # shellcheck disable=SC2016 # the script runs in the chroot
+      chroot_run bash -c '
+        set -o pipefail
+        inst=()
+        for n in "$@"; do
+          if dpkg-query -W -f="\${db:Status-Status}\n" "$n" 2>/dev/null | grep -qx installed; then inst+=("$n"); fi
+        done
+        [ "${#inst[@]}" -eq 0 ] && exit 0
+        apt-get -s -o Debug::NoLocking=1 purge "${inst[@]}" </dev/null | awk "/^Purg /{n=\$2; sub(/:.*/, \"\", n); print n}"
+      ' _ "${pnames[@]}" || return 1
+    fi
+  } | sort -u >"$out"
+}
+
+# app_bundle_deps <deb> <base-list> <debdir> : runs bundle-deps.sh in the chroot (apt of the target
+# OS, needs internet) and puts the dependency debs and <deb> itself into <debdir>
+app_bundle_deps() {
+  local deb=${1:?} list=${2:?} out=${3:?} b="${TARGET_MNT:?}/root/provision/bundle"
+  rm -rf "${b:?}"
+  mkdir -p "$b" "$out"
+  cp "$deb" "$b/"
+  cp "$list" "$b/base.list"
+  log_info "Dependencies of the package (apt in the image chroot)"
+  chroot_run bash /root/provision/bundle-deps.sh "/root/provision/bundle/${deb##*/}" \
+    /root/provision/bundle/base.list /root/provision/bundle/deps ||
+    die "Downloading the dependencies failed (the build needs internet)"
+  find "$b/deps" -mindepth 1 -maxdepth 1 -type f -name '*.deb' -exec cp {} "$out/" \;
+  cp "$deb" "$out/"
+  rm -rf "${b:?}"
+}
+
+# app_make_bundle <target> <debdir> : writes the unsigned bundle out/emustation-<target>-<version>.esu
+# (APP_VERSION from app_build_deb). Sets APP_ESU.
+app_make_bundle() {
+  local target=${1:?} debdir=${2:?} out="${OUT_DIR:-$ROOT/out}"
+  APP_ESU="$out/emustation-$target-${APP_VERSION:?}.esu"
+  bundle_make "$target" "$APP_VERSION" "$debdir" "$APP_ESU" || die "Writing the bundle failed"
+  log_info "Bundle (not signed): out/${APP_ESU##*/}"
+}
+
+# app_install_bundle <target> <esu> : installs the bundle in the chroot with bundle-install.sh (the
+# checks of esu.sh without signature and version, then dpkg -i), and checks that
+# emulationstation-system is installed
+app_install_bundle() {
+  local target=${1:?} esu=${2:?} prov="${TARGET_MNT:?}/root/provision" st
+  cp "$esu" "$prov/bundle.esu"
+  chmod 0600 "$prov/bundle.esu"
+  rm -rf "${prov:?}/bundle-x"
+  mkdir -m 0700 "$prov/bundle-x"
+  log_info "Installing the bundle in the image"
+  chroot_run bash /root/provision/bundle-install.sh /root/provision/bundle.esu "$target" /root/provision/bundle-x ||
+    die "Installing the bundle failed"
+  rm -rf "${prov:?}/bundle-x" "$prov/bundle.esu"
+  # shellcheck disable=SC2016  # the ${...} field is for dpkg-query
+  st=$(dpkg-query --admindir="$TARGET_MNT/var/lib/dpkg" -W -f='${db:Status-Status}' emulationstation-system 2>/dev/null) || st=""
+  [ "$st" = installed ] || die "emulationstation-system is not installed in the image (status: ${st:-none})"
+}
+
+# app_keep_bundle <esu> : copies the bundle to /var/lib/emulationstation-system/update/current.esu
+# (root, file 0600, update/ 0700, the state folder 0755), so the first update can roll back
+app_keep_bundle() {
+  local esu=${1:?} d="${TARGET_MNT:?}/var/lib/emulationstation-system"
+  mkdir -p "$d/update"
+  chmod 0755 "$d"
+  chmod 0700 "$d/update"
+  cp "$esu" "$d/update/current.esu.tmp"
+  chmod 0600 "$d/update/current.esu.tmp"
+  mv -f "$d/update/current.esu.tmp" "$d/update/current.esu"
+  chown root:root "$d" "$d/update" "$d/update/current.esu"
+}
+
+# app_run_scripts <target> <kind> <arch> <prov_rel> : runs in the chroot (TARGET_MNT) the image-only
+# scripts <prov_rel>/common/app-*.sh and <prov_rel>/<kind>/app-*.sh, each sorted. The package
+# provisioning already ran from postinst (app_install_bundle). Stops at the first error.
+app_run_scripts() {
+  local target=${1:?} kind=${2:?} arch=${3:?} prov_rel=${4:?} prov s scripts=()
+  prov="${TARGET_MNT:?}/$prov_rel"
+  shopt -s nullglob
+  for s in "$prov"/common/app-*.sh; do scripts+=("common/${s##*/}"); done
+  for s in "$prov/$kind"/app-*.sh; do scripts+=("$kind/${s##*/}"); done
+  shopt -u nullglob
+  for s in "${scripts[@]}"; do
+    log_info "Provisioning: $s"
+    chroot_run env "CFG_TARGET=$target" "CFG_TARGET_KIND=$kind" "CFG_TARGET_ARCH=$arch" \
+      "CFG_EPICNOIR_REF=${CFG_EPICNOIR_REF:?}" "PROVISION_DIR=/$prov_rel" bash "/$prov_rel/$s" || die "Provisioning failed: $s"
+  done
+}
+
 main() {
   export LC_COLLATE=C
-  local target=${1:-} kind arch base work prov_rel=root/provision prov s
+  local target=${1:-} kind arch base work prov_rel=root/provision prov btmp
   [ -n "$target" ] || die "Usage: $0 <target>" 2
   [ -n "${BUILD_CONFIG:-}" ] || die "BUILD_CONFIG is not set" 2
   cleanup_install
@@ -277,24 +418,26 @@ main() {
   # cleanup stack (LIFO): shred build.env, provision directory (also on abort), then chroot, then mounts
   cleanup_push rm -rf "$prov"
   cleanup_push app_shred_env "$prov/build.env"
-  cleanup_push app_shred_env "$prov/update-files/ssh-key"
 
+  # 1. the base list, before anything is installed
+  app_base_list "$target"
+  # 2. staging and device TLS files (before the package, which sets their owner)
+  app_stage_provision "$TARGET_MNT" "$kind"
+  app_install_tls "$kind"
+  # 3. + 4. package, dependencies and the unsigned bundle
+  mkdir -p "${OUT_TMP:-$ROOT/out/tmp}"
+  btmp=$(mktemp -d "${OUT_TMP:-$ROOT/out/tmp}/bundle-$target.XXXXXX")
+  cleanup_push rm -rf "$btmp"
+  app_build_deb "$target" "$arch" "$btmp"
+  app_bundle_deps "$APP_DEB" "$APP_BASE_LIST" "$btmp/debs"
+  app_make_bundle "$target" "$btmp/debs"
+  # 5. install it like an update, keep it as current.esu
+  app_install_bundle "$target" "$APP_ESU"
+  app_keep_bundle "$APP_ESU"
+  # 6. image-only files and scripts (device data)
   log_info "Copying overlay/"
   app_copy_overlay "$ROOT/overlay" "$TARGET_MNT"
-  app_stage_provision "$TARGET_MNT" "$kind"
-  app_build_web_and_tls "$arch" "$kind"
-
-  local scripts=()
-  shopt -s nullglob
-  for s in "$prov"/common/app-*.sh; do scripts+=("common/${s##*/}"); done
-  for s in "$prov/$kind"/app-*.sh; do scripts+=("$kind/${s##*/}"); done
-  shopt -u nullglob
-
-  for s in "${scripts[@]}"; do
-    log_info "Provisioning: $s"
-    chroot_run env "CFG_TARGET=$target" "CFG_TARGET_KIND=$kind" "CFG_TARGET_ARCH=$arch" \
-      "CFG_EPICNOIR_REF=${CFG_EPICNOIR_REF:?}" "PROVISION_DIR=/$prov_rel" bash "/$prov_rel/$s" || die "Provisioning failed: $s"
-  done
+  app_run_scripts "$target" "$kind" "$arch" "$prov_rel"
 
   # Tear down explicitly (provision directory with build.env, chroot, umount, loop)
   # shellcheck disable=SC2119  # without exit code: returns instead of exiting

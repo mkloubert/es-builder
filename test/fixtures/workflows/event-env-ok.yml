@@ -1,0 +1,12 @@
+name: event-env-ok
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fine
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: echo "$MSG"

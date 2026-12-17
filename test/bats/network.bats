@@ -28,8 +28,8 @@ setup() {
   R="$T/root"
   STUBS="$T/stubs"
   CALLS="$T/calls"
-  mkdir -p "$STUBS" "$R/usr/local/lib/emulationstation" "$R/boot/firmware" "$R/var/lib/systemd/rfkill"
-  cp "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh" "$R/usr/local/lib/emulationstation/"
+  mkdir -p "$STUBS" "$R/usr/lib/emulationstation" "$R/boot/firmware" "$R/var/lib/systemd/rfkill"
+  cp "$ROOT/package/usr/lib/emulationstation/nmwifi.sh" "$R/usr/lib/emulationstation/"
   printf 'console=serial0,115200 console=tty1 root=PARTUUID=abc-02 rootfstype=ext4 fsck.repair=yes rootwait\n' \
     >"$R/boot/firmware/cmdline.txt"
   printf '1\n' >"$R/var/lib/systemd/rfkill/platform-fe300000.mmcnr:wlan"
@@ -67,8 +67,7 @@ nm() { echo "$R/etc/NetworkManager/system-connections/emulationstation-wifi.nmco
   grep -qx 'psk=b69972308c12384c9d3acc55ad9c1da4a1d737f187513f97aa798599dc03864c' "$(nm)"
   grep -qx 'key-mgmt=wpa-psk' "$(nm)"
   grep -qx "chown root:root $(nm)" "$CALLS"
-  grep -qx "chown root:root $R/usr/local/lib/emulationstation/nmwifi.sh" "$CALLS"
-  [ "$(stat -c %a "$R/usr/local/lib/emulationstation/nmwifi.sh")" = 644 ]
+  [ "$(stat -c %a "$R/usr/lib/emulationstation/nmwifi.sh")" = 644 ]
   [[ $output != *"pass word"* ]]
 }
 
@@ -81,7 +80,7 @@ nm() { echo "$R/etc/NetworkManager/system-connections/emulationstation-wifi.nmco
   : >"$fr/etc/ssh/ssh_host_ed25519_key"
   printf 'WIFI_SSID=" lead;x#y\\ "\nWIFI_PASSWORD="  p;a#s\\s\\\\ w  "\n' >"$boot/emulationstation.txt"
   run env ROOT="$fr" BOOT_DIR="$boot" TARGET_KIND=rpi4 RFKILL=true WIFI_COUNTRY_CMD=true \
-    bash "$ROOT/overlay/usr/local/lib/emulationstation/firstboot"
+    bash "$ROOT/package/usr/lib/emulationstation/firstboot"
   [ "$status" -eq 0 ]
   cmp "$(nm)" "$fr/etc/NetworkManager/system-connections/emulationstation-wifi.nmconnection"
 }
@@ -160,7 +159,7 @@ nm() { echo "$R/etc/NetworkManager/system-connections/emulationstation-wifi.nmco
 }
 
 @test "nmwifi_state_on: missing file, no line, no [main], other lines stay, idempotent" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local f="$T/nm/NetworkManager.state"
   nmwifi_state_on "$f"
   [ "$(cat "$f")" = "$(printf '[main]\nWirelessEnabled=true')" ]
@@ -191,10 +190,10 @@ nm() { echo "$R/etc/NetworkManager/system-connections/emulationstation-wifi.nmco
 # --- app-40-firstboot.sh: the build's country in firstboot.conf -------------------------
 
 fb_root() {
-  mkdir -p "$R/etc/systemd/system" "$R/boot-template"
-  cp "$ROOT/overlay/usr/local/lib/emulationstation/firstboot" "$R/usr/local/lib/emulationstation/"
-  cp "$ROOT/overlay/etc/systemd/system/emulationstation-firstboot.service" "$R/etc/systemd/system/"
+  mkdir -p "$R/lib/systemd/system" "$R/boot-template" "$R/var/lib/emulationstation-system"
   cp "$ROOT/overlay/boot-template/emulationstation.txt.example" "$R/boot-template/"
+  # firstboot.conf as the package makes it (provision-pkg.bats)
+  printf 'TARGET_KIND=%s\nBOOT_DIR=/boot/x\n' "${KIND:-rpi4}" >"$R/var/lib/emulationstation-system/firstboot.conf"
   printf '#!/usr/bin/env bash\n' >"$STUBS/systemctl"
   chmod +x "$STUBS/systemctl"
 }
@@ -209,13 +208,16 @@ run_fb40() {
   net_env WIFI_COUNTRY=GB
   run_fb40
   [ "$status" -eq 0 ]
-  grep -qx 'WIFI_COUNTRY=GB' "$R/usr/local/lib/emulationstation/firstboot.conf"
-  grep -qx 'TARGET_KIND=rpi4' "$R/usr/local/lib/emulationstation/firstboot.conf"
-  fb_root
+  [ "$(cat "$R/var/lib/emulationstation-system/firstboot.conf")" = $'TARGET_KIND=rpi4\nBOOT_DIR=/boot/x\nWIFI_COUNTRY=GB' ]
+  # once more: still one line; then a bad country removes the line
+  run_fb40
+  [ "$(grep -c WIFI_COUNTRY "$R/var/lib/emulationstation-system/firstboot.conf")" -eq 1 ]
+  mkdir -p "$R/boot-template"
+  cp "$ROOT/overlay/boot-template/emulationstation.txt.example" "$R/boot-template/"
   net_env 'WIFI_COUNTRY=G B'
   run_fb40
   [ "$status" -eq 0 ]
-  run ! grep -q WIFI_COUNTRY "$R/usr/local/lib/emulationstation/firstboot.conf"
+  run ! grep -q WIFI_COUNTRY "$R/var/lib/emulationstation-system/firstboot.conf"
 }
 
 @test "app-40 vm: no WIFI_COUNTRY in firstboot.conf" {
@@ -224,14 +226,14 @@ run_fb40() {
   net_env WIFI_COUNTRY=GB
   KIND=vm run_fb40
   [ "$status" -eq 0 ]
-  run ! grep -q WIFI_COUNTRY "$R/usr/local/lib/emulationstation/firstboot.conf"
+  run ! grep -q WIFI_COUNTRY "$R/var/lib/emulationstation-system/firstboot.conf"
 }
 
 # --- nmwifi.sh: key, hotspot file, autoconnect, SSID read, mode ---------------------------
 
 
 @test "nmwifi_psk_hex: both test vectors; 64 hex is only lowercased" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   [ "$(printf '%s' password | nmwifi_psk_hex IEEE)" = f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e ]
   [ "$(printf '%s\n' ' pa ss\# ' | nmwifi_psk_hex 'Spiel-Zone äö')" = 823f5252c6346c9ab5be36ba1eea46cd1348a6bae1b941bb85bbe595cf9f528d ]
   local hex=ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789
@@ -239,7 +241,7 @@ run_fb40() {
 }
 
 @test "nmwifi_psk_hex: the pass phrase is not in the python3 arguments" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   mkdir -p "$STUBS"
   local real
   real=$(command -v python3)
@@ -252,7 +254,7 @@ run_fb40() {
 }
 
 @test "nmwifi_hotspot_psk_ok: 8 to 63 printable ASCII, no 64 hex, no non-ASCII" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   nmwifi_hotspot_psk_ok 'abcdefgh'
   nmwifi_hotspot_psk_ok ' a b#\c '
   run ! nmwifi_hotspot_psk_ok 'abcdefg'
@@ -262,7 +264,7 @@ run_fb40() {
 }
 
 @test "nmwifi_write: 4 arguments, hex key and autoconnect value" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local k=$(printf 'ab%.0s' {1..32})
   nmwifi_write "$T/c.nm" 'My Net' "$k" false
   grep -qx 'autoconnect=false' "$T/c.nm"
@@ -274,7 +276,7 @@ run_fb40() {
 }
 
 @test "nmwifi_hotspot_write: exact values, mode 0600, no temp file" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local k=$(printf 'cd%.0s' {1..32})
   nmwifi_hotspot_write "$T/h.nm" 'Spiel Zone' "$k" true
   [ "$(stat -c %a "$T/h.nm")" = 600 ]
@@ -311,7 +313,7 @@ method=disabled"
 }
 
 @test "nmwifi_set_autoconnect: only that line changes; missing file is a no-op" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local k=$(printf 'cd%.0s' {1..32})
   nmwifi_hotspot_write "$T/h.nm" 'H' "$k" true
   cp "$T/h.nm" "$T/before"
@@ -327,7 +329,7 @@ method=disabled"
 }
 
 @test "nmwifi_ssid_read: round trip for odd SSIDs, client and hotspot file" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local k=$(printf 'ab%.0s' {1..32}) s
   for s in 'My Net' ' spaced ' '123;45' 'a\b' 'Spiel-Zone äö' "$(printf 'x%.0s' {1..32})" 'a=b;c' '  ' $'tab\there'; do
     nmwifi_write "$T/c.nm" "$s" "$k" true
@@ -340,14 +342,14 @@ method=disabled"
 }
 
 @test "nmwifi_hex_to_str and nmwifi_str_to_hex are byte exact" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   [ "$(nmwifi_str_to_hex 'äö a')" = c3a4c3b62061 ]
   [ "$(nmwifi_hex_to_str c3a4c3b62061)" = 'äö a' ]
   [ "$(nmwifi_hex_to_str 5c733b)" = '\s;' ]
 }
 
 @test "nmwifi_mode_get: no files, hotspot true, hotspot false" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local k=$(printf 'ab%.0s' {1..32})
   [ "$(nmwifi_mode_get "$T/r")" = client ]
   mkdir -p "$T/r$(dirname "$NMHOTSPOT_FILE")"
@@ -363,7 +365,7 @@ hs() { echo "$R/etc/NetworkManager/system-connections/emulationstation-hotspot.n
 auto_of() { grep -x 'autoconnect=.*' "$1"; }
 
 @test "nmwifi_write and nmwifi_hotspot_write refuse a key that is not 64 lowercase hex" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local bad
   for bad in '' 'password123' "$(printf 'a%.0s' {1..63})" "$(printf 'a%.0s' {1..65})" "$(printf 'A%.0s' {1..64})" "$(printf 'g%.0s' {1..64})"; do
     run nmwifi_write "$T/c.nm" Home "$bad" true
@@ -445,12 +447,13 @@ auto_of() { grep -x 'autoconnect=.*' "$1"; }
   [ ! -e "$(hs)" ] && [ ! -e "$(nm)" ]
 }
 
-@test "app-15 rpi4: apt-get update, then dnsmasq-base without recommends" {
+@test "app-15 rpi4: no apt-get (dnsmasq-base is a dependency of the rpi4 package)" {
   net_env WIFI_COUNTRY=
   run_net
   [ "$status" -eq 0 ]
-  [ "$(sed -n '/^apt-get/p' "$CALLS" | sed -n 1p)" = "apt-get update" ]
-  [ "$(sed -n '/^apt-get/p' "$CALLS" | sed -n 2p)" = "apt-get install -y --no-install-recommends dnsmasq-base" ]
+  run ! grep -q '^apt-get' "$CALLS"
+  run bash -c '. "$1/builder/lib/package.sh"; pkg_depends rpi4' _ "$ROOT"
+  [[ $output == *"dnsmasq-base"* ]]
 }
 
 @test "app-15 vm: the hotspot keys are logged as ignored, nothing is written or installed" {
@@ -478,7 +481,7 @@ auto_of() { grep -x 'autoconnect=.*' "$1"; }
 }
 
 @test "nmwifi_ssid_value: SSID bytes that are not UTF-8 become a byte list; UTF-8 stays text" {
-  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  . "$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   local f="$BATS_TEST_TMPDIR/c.nmconnection" key
   key=$(printf 'a%.0s' {1..64})
   nmwifi_write "$f" "$(nmwifi_hex_to_str ff41)" "$key" true

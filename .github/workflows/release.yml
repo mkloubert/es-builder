@@ -1,0 +1,143 @@
+# EmuStation Builder
+# Copyright (C) 2026  Marcel Joachim Kloubert
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Builds the update bundles and, for a tag webui-vX.Y.Z, signs them and makes a GitHub release.
+# Jobs: test -> bundle (one per target, unsigned, no secrets) -> release (tags only). Only the
+# release job has the signing key (secret UPDATE_SIGNING_KEY of the environment "release") and
+# write access. A run from workflow_dispatch (on any ref, also a tag) builds the bundles as
+# artifacts and stops there.
+name: release
+
+on:
+  push:
+    tags:
+      - 'webui-v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run all tests
+        run: ./build.sh test
+
+  bundle:
+    needs: test
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: rpi4
+            runner: ubuntu-24.04-arm
+          - target: vm-arm64
+            runner: ubuntu-24.04-arm
+          - target: vm-amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Check out with all tags (the version comes from the tag)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag
+        if: github.ref_type == 'tag'
+        run: scripts/check-release-tag.sh tag "$PWD" "$GITHUB_REF_NAME"
+      - name: Build the bundle (not signed)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ./build.sh bundle "$TARGET"
+      - name: Keep the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.target }}
+          path: out/emustation-*.esu
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: bundle
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out (with all tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get the bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+          path: out
+      - name: Sign the bundles
+        env:
+          RELEASE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          scripts/check-release-tag.sh tag "$PWD" "$GITHUB_REF_NAME"
+          ver=${GITHUB_REF_NAME#webui-v}
+          scripts/check-release-tag.sh files out "$ver"
+          scripts/check-release-tag.sh keys
+          test -n "$RELEASE_KEY" || { echo "The secret UPDATE_SIGNING_KEY is empty." >&2; exit 1; }
+          umask 077
+          printf '%s\n' "$RELEASE_KEY" >"$RUNNER_TEMP/release-key"
+          printf 'UPDATE_SIGNING_KEY=%s\n' "$RUNNER_TEMP/release-key" >"$RUNNER_TEMP/sign.conf"
+          chmod 0600 "$RUNNER_TEMP/release-key" "$RUNNER_TEMP/sign.conf"
+          unset RELEASE_KEY
+          n=0
+          for f in out/emustation-*.esu; do
+            ./build.sh sign "$f" --config "$RUNNER_TEMP/sign.conf"
+            n=$((n + 1))
+          done
+          test "$n" -ge 1 || { echo "No bundle to sign." >&2; exit 1; }
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-key" "$RUNNER_TEMP/sign.conf"
+      - name: Check the signatures against package/update-signers
+        run: scripts/check-release-tag.sh signed out
+      - name: Make the release (fails when it exists already)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # an older version (a fix of an old line) must not become the "latest" release
+          top=$(git tag -l 'webui-v*' | sed 's/^webui-v//' | sort -V | tail -1)
+          latest=--latest
+          if [ "$top" != "${GITHUB_REF_NAME#webui-v}" ] &&
+            dpkg --compare-versions "${GITHUB_REF_NAME#webui-v}" lt "$top"; then
+            latest=--latest=false
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "$latest" \
+            --title "Web UI ${GITHUB_REF_NAME#webui-v}" \
+            --notes "Signed update bundles for EmuStation Builder, one per target. Install one in the web UI (System, Update)." \
+            out/emustation-*.esu

@@ -40,7 +40,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$ROOT/builder/lib/image.sh"
 # shellcheck source=builder/lib/cache.sh
 . "$ROOT/builder/lib/cache.sh"
-# for app_web_version (step 40 only runs main when it is started directly)
+# for pkg_version_base (step 40 only runs main when it is started directly)
 # shellcheck source=builder/steps/40-provision-app.sh
 . "$ROOT/builder/steps/40-provision-app.sh"
 
@@ -109,7 +109,8 @@ finalize_report_section() {
   printf 'EPIC Noir theme: %s\n' "${CFG_EPICNOIR_REF:-}"
   printf 'xpadneo: %s\n' "${CFG_XPADNEO_REF:-}"
   printf 'Cache key: %s\n' "$key"
-  printf 'web UI version: %s, self-update: %s\n' "$(app_web_version "$ROOT")" "${CFG_WEBUI_UPDATE_URL:-off}"
+  printf 'package: emulationstation-system %s, web UI: %s, online update source: %s\n' \
+    "$(pkg_version "$ROOT")" "$(pkg_version_base "$ROOT")" "${CFG_UPDATE_URL:-off}"
   if [ ! -f "$modrep" ]; then
     printf 'Failed modules: unknown (module report %s is missing)\n' "$modrep"
   elif [ ! -s "$modrep" ]; then
@@ -297,11 +298,11 @@ finalize_shrink() {
   log_info "Image shrunk: $img ($bytes bytes)"
 }
 
-# finalize_image_report <root> <target> : the lines of <root>/usr/local/lib/emulationstation/build-report.txt
+# finalize_image_report <root> <target> : the lines of <root>/var/lib/emulationstation-system/build-report.txt
 # (written by provision/common/app-35-usb.sh, e.g. "usb ntfs3 missing for kernel 6.12.0") as a
 # block for out/build-report.txt. Prints nothing when the file is missing or empty.
 finalize_image_report() {
-  local f="$1/usr/local/lib/emulationstation/build-report.txt" line
+  local f="$1/var/lib/emulationstation-system/build-report.txt" line
   [ -s "$f" ] || return 0
   printf 'Notes from the image build (%s):\n' "$2"
   while IFS= read -r line || [ -n "$line" ]; do

@@ -16,6 +16,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 # Container entry point: builder/run.sh <target> [--rebuild-base] [--base-only] [--config FILE]
+#                        builder/run.sh <bundle-deb|bundle-make> <target> [--config FILE]
 # build.sh mounts build.conf at /config/build.conf (not below /run, see build.sh).
 # Runs in the builder container (Bash 5), repo at /work.
 set -euo pipefail
@@ -32,6 +33,7 @@ SECRETS_DIR=${SECRETS_DIR:-$ROOT/secrets}
 
 # owner_fix <dir>... : on Linux the container writes as root into the bind mounts. Give the
 # files to the host user (HOST_UID/HOST_GID from build.sh, ruling R22). Modes stay (keys 0600).
+# Recursive: out/ also covers the bundles (*.esu), the base lists and out/bundle-<target>/.
 # Nothing happens if the ids are not set, not numbers or 0.
 owner_fix() {
   local d uid=${HOST_UID:-} gid=${HOST_GID:-}
@@ -124,7 +126,7 @@ run_step() {
 }
 
 # shell_scripts : all bash scripts of the repo: *.sh and files without extension that start
-# with a bash shebang (overlay priv, es-session, firstboot, ...)
+# with a bash shebang (package priv, es-session, firstboot, ...)
 shell_scripts() {
   local f
   find . \( -path ./out -o -path ./secrets -o -path ./.git -o -path ./.superpowers \) -prune -o -type f -print |
@@ -137,6 +139,39 @@ shell_scripts() {
   done
 }
 
+# run_bats : runs bats. As root it runs as the user tester (made by the Dockerfile): the package
+# scripts ignore test overrides when they run as root, and the tests need them.
+run_bats() {
+  if [ "$(id -u)" -eq 0 ] && id tester >/dev/null 2>&1; then
+    setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester bats test/bats
+  else
+    bats test/bats
+  fi
+}
+
+# run_lintian : builds a test package (fake web binary) and runs lintian on it. Error tags fail
+# the run, warnings are only printed.
+run_lintian() {
+  local tmp out rc=0
+  tmp=$(mktemp -d)
+  # shellcheck source=builder/lib/package.sh
+  . "$ROOT/builder/lib/package.sh"
+  printf 'test\n' >"$tmp/web"
+  pkg_tree vm-amd64 "$tmp/web" "$tmp/tree" || rc=1
+  [ "$rc" -ne 0 ] || pkg_build "$tmp/tree" "$tmp/test.deb" || rc=1
+  if [ "$rc" -eq 0 ] && ! command -v lintian >/dev/null 2>&1; then
+    log_error "lintian is missing in the builder container"
+    rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    out=$(lintian --no-tag-display-limit "$tmp/test.deb" 2>&1) || true
+    printf '%s\n' "$out"
+    if grep -q '^E:' <<<"$out"; then rc=1; fi
+  fi
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 run_tests() {
   local files
   log_info "shellcheck ..."
@@ -145,9 +180,25 @@ run_tests() {
   run_job run_logged test shellcheck shellcheck -x $files
   log_info "License headers ..."
   run_job run_logged test license-headers "$ROOT/scripts/check-license-headers.sh"
+  log_info "Old paths ..."
+  run_job run_logged test old-paths "$ROOT/scripts/check-old-paths.sh"
+  log_info "Workflows ..."
+  run_job run_logged test workflows "$ROOT/scripts/check-workflows.sh"
+  if command -v actionlint >/dev/null 2>&1; then
+    run_job run_logged test actionlint actionlint "$ROOT"/.github/workflows/*.yml
+  else
+    log_warn "actionlint is not installed here: skipped (it is in the builder container)"
+  fi
+  log_info "lintian (test package) ..."
+  run_job run_logged test lintian run_lintian
+  # nft -c needs root (netlink): the bats test skips it as a normal user, so it runs here
+  if command -v nft >/dev/null 2>&1; then
+    log_info "nftables.conf syntax ..."
+    run_job run_logged test nft nft -c -f "$ROOT/package/etc/emulationstation-system/nftables.conf"
+  fi
   log_info "bats ..."
   # run_job gives stdin /dev/null: some tests read stdin when it is not a terminal
-  run_job run_logged test bats bats test/bats
+  run_job run_logged test bats run_bats
   log_info "Go (vet, test -race) ..."
   run_job run_logged test go bash -c 'cd webui && go vet ./... && go test -race ./...'
   log_info "All tests passed."
@@ -198,6 +249,17 @@ main() {
   TARGET=${1:-}
   [ -n "$TARGET" ] || die "Usage: builder/run.sh <target> [options]" 2
   shift
+  # the two parts of "./build.sh bundle" take the image target as the next argument
+  BUNDLE_TARGET=""
+  case "$TARGET" in
+    bundle-deb | bundle-make)
+      BUNDLE_TARGET=${1:-}
+      case "$BUNDLE_TARGET" in
+        rpi4 | vm-amd64 | vm-arm64) shift ;;
+        *) die "Usage: builder/run.sh $TARGET <rpi4|vm-amd64|vm-arm64> [--config FILE]" 2 ;;
+      esac
+      ;;
+  esac
 
   CONFIG="$ROOT/build.conf"
   REBUILD_BASE=0
@@ -227,6 +289,8 @@ main() {
       run_step cert cert.sh 5
       ;;
     rpi4 | vm-amd64 | vm-arm64 | all) run_targets "$TARGET" ;;
+    bundle-deb) run_step "$BUNDLE_TARGET" bundle-deb.sh 6 ;;
+    bundle-make) run_step "$BUNDLE_TARGET" bundle-make.sh 6 ;;
     *) die "Unknown target: $TARGET" 2 ;;
   esac
 }

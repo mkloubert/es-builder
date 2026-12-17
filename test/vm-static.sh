@@ -246,7 +246,7 @@ vm_file_arch() {
 
 # --- Web service (Task 8) ---
 # web_arch_ok <file command output pattern> : the web binary has the expected CPU
-web_arch_ok() { file -b "$R/usr/local/bin/emulationstation-web" 2>/dev/null | grep -q "$1"; }
+web_arch_ok() { file -b "$R/usr/bin/emulationstation-web" 2>/dev/null | grep -q "$1"; }
 # owned_by_es <path> <mode> : owner and group emulationstation (numbers from the image's passwd), given mode
 owned_by_es() {
   local uid gid
@@ -268,7 +268,7 @@ no_stray_keys() {
   done < <(find "$R/etc/emulationstation-web" -type f 2>/dev/null)
   return 0
 }
-no_ca_key() { [ -z "$(find "$R/etc" "$R/root" "$R/home" "$R/usr/local" "$R/var/lib" -name 'ca.key' -print -quit 2>/dev/null)" ]; }
+no_ca_key() { [ -z "$(find "$R/etc" "$R/root" "$R/home" "$R/usr/local" "$R/usr/lib/emulationstation" "$R/usr/bin" "$R/var/lib" -name 'ca.key' -print -quit 2>/dev/null)" ]; }
 
 checks_web() {
   local expect_arch=$1 host=emulationstation webpw="" cfg=${BUILD_CONFIG:-$ROOT/build.conf}
@@ -285,7 +285,7 @@ checks_web() {
   fi
 
   check "web binary: $expect_arch" web_arch_ok "$expect_arch"
-  check "web binary: mode 755" test "$(stat -c %a "$R/usr/local/bin/emulationstation-web" 2>/dev/null)" = 755
+  check "web binary: mode 755" test "$(stat -c %a "$R/usr/bin/emulationstation-web" 2>/dev/null)" = 755
   check "emulationstation-web.service enabled" is_wanted multi-user.target emulationstation-web.service
   check "/etc/emulationstation-web: emulationstation:emulationstation 750" owned_by_es etc/emulationstation-web 750
   check "/etc/emulationstation-web/tls: emulationstation:emulationstation 750" owned_by_es etc/emulationstation-web/tls 750
@@ -388,6 +388,7 @@ checks_app() {
   checks_firstboot
   checks_usb
   checks_webui_update
+  checks_package
   check "emulationstation-cpu.service not enabled (Pi 4 only)" not_wanted_cpu
   check "flycast: OpenGL 4.3 override for virgl (when flycast is installed)" flycast_gl_ok
 }

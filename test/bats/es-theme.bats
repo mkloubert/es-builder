@@ -56,10 +56,10 @@ setup() {
 }
 
 @test "autologin overlay file resets ExecStart first and uses the exact agetty line" {
-  f="$ROOT/overlay/etc/systemd/system/getty@tty1.service.d/autologin.conf"
+  f="$ROOT/package/etc/systemd/system/getty@tty1.service.d/autologin.conf"
   [ "$(grep -v '^#' "$f" | grep -v '^$' | sed -n 2p)" = "ExecStart=" ]
   [ "$(grep -v '^#' "$f" | grep -v '^$' | sed -n 3p)" = 'ExecStart=-/sbin/agetty --autologin emulationstation --noclear %I $TERM' ]
-  grep -q '^d /run/emulationstation 0755 emulationstation emulationstation -$' "$ROOT/overlay/etc/tmpfiles.d/emulationstation.conf"
+  grep -q '^d /run/emulationstation 0755 emulationstation emulationstation -$' "$ROOT/package/etc/tmpfiles.d/emulationstation.conf"
 }
 
 @test "install_theme: chown goes through the ~/.emulationstation symlink (trailing slash)" {

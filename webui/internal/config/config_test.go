@@ -69,35 +69,42 @@ func TestSourceURLEmptyAllowedAndRoundTrips(t *testing.T) {
 	}
 }
 
-func TestUpdateKeysDefaultEmptyAndRoundTrip(t *testing.T) {
-	d := Default()
-	if d.UpdateURL != "" || d.UpdateSignersFile != "" || d.UpdateSSHKeyFile != "" || d.UpdateKnownHostsFile != "" {
-		t.Fatalf("defaults not empty: %+v", d)
+func TestUpdateURLDefaultAndRemovedKeys(t *testing.T) {
+	const def = "https://github.com/mkloubert/es-builder"
+	if d := Default(); d.UpdateURL != def {
+		t.Fatalf("default UpdateURL = %q", d.UpdateURL)
 	}
 	p := filepath.Join(t.TempDir(), "web.conf")
-	if err := os.WriteFile(p, []byte("WEB_USER=u\n"), 0o600); err != nil {
+	old := "WEB_USER=u\nUPDATE_SIGNERS_FILE=/etc/s\nUPDATE_SSH_KEY_FILE=/k\nUPDATE_KNOWN_HOSTS_FILE=/kh\n"
+	if err := os.WriteFile(p, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.UpdateURL != "" || c.UpdateSignersFile != "" {
-		t.Errorf("missing keys must give empty values: %+v", c)
+	if c.UpdateURL != def {
+		t.Errorf("missing key must keep the default: %q", c.UpdateURL)
 	}
-	c.UpdateURL = "https://example.org/r.git"
-	c.UpdateSignersFile = "/etc/s"
-	c.UpdateSSHKeyFile = "/home/k"
-	c.UpdateKnownHostsFile = "/home/kh"
+	c.UpdateURL = "https://github.com/a/b"
 	if err := c.Save(p); err != nil {
 		t.Fatal(err)
 	}
+	b, _ := os.ReadFile(p)
+	for _, k := range []string{"UPDATE_SIGNERS_FILE", "UPDATE_SSH_KEY_FILE", "UPDATE_KNOWN_HOSTS_FILE"} {
+		if strings.Contains(string(b), k) {
+			t.Errorf("%s was written back", k)
+		}
+	}
 	got, err := Load(p)
-	if err != nil {
+	if err != nil || got.UpdateURL != "https://github.com/a/b" {
+		t.Errorf("round trip: %+v %v", got, err)
+	}
+	if err := os.WriteFile(p, []byte("UPDATE_URL=\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got.UpdateURL != c.UpdateURL || got.UpdateSignersFile != "/etc/s" || got.UpdateSSHKeyFile != "/home/k" || got.UpdateKnownHostsFile != "/home/kh" {
-		t.Errorf("round trip: %+v", got)
+	if e, _ := Load(p); e.UpdateURL != "" {
+		t.Errorf("empty UPDATE_URL must stay empty (online check off): %q", e.UpdateURL)
 	}
 }
 

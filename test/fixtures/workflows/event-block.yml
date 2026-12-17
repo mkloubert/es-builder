@@ -1,0 +1,12 @@
+name: event-block
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bad
+        run: |
+          echo "ok"
+          echo "${{ github.event.head_commit.message }}"

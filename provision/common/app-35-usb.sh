@@ -19,7 +19,7 @@
 #  - For every kernel in /lib/modules, vfat, exfat and ntfs3 must be there: a module file, or built
 #    into the kernel (modinfo knows both; modules.builtin is checked too).
 #  - For each missing module the line "usb <module> missing for kernel <release>" is written to
-#    /usr/local/lib/emulationstation/build-report.txt (the file is removed when nothing is missing).
+#    /var/lib/emulationstation-system/build-report.txt (the file is removed when nothing is missing).
 #    test/rpi4-static.sh and test/vm-static.sh read it. A missing ntfs3 is only a warning there; a
 #    missing vfat or exfat fails the check. The build goes on in every case.
 # This file is not part of the base layer, so the base cache key does not change.
@@ -29,7 +29,7 @@ set -euo pipefail
 log() { printf '[app-35-usb] %s\n' "$*" >&2; }
 
 R=${PROVISION_ROOT:-}
-REPORT=$R/usr/local/lib/emulationstation/build-report.txt
+REPORT=$R/var/lib/emulationstation-system/build-report.txt
 
 # module_present <release> <module>
 module_present() {
@@ -38,6 +38,7 @@ module_present() {
 }
 
 mkdir -p "$(dirname "$REPORT")"
+chmod 0755 "$(dirname "$REPORT")"
 tmp=$(mktemp "$REPORT.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 for d in "$R"/lib/modules/*/; do

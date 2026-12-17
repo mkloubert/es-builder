@@ -338,25 +338,72 @@ See the design in `docs/superpowers/specs/2026-10-28-usb-import-design.md`. You 
   warning on the PC.
 - [ ] `import-report.txt` on the stick lists each file with its status.
 
-## 11. Web UI self-update
+## 11. Update bundle (web UI, SSH, online)
 
-Needs a Git repository with a tag `webui-vX.Y.Z` that is newer than the image (see README.md,
-"Web UI self-update").
+Needs a signed bundle of the device's target that is newer than the image (README.md, "Updates"),
+and a second one with a failing `postinst` (test build, signed with your own key).
 
-- [ ] Real update on a Pi 4 (2 GB): click "Update now". Expected: the update ends with "Web UI
-  updated to X.Y.Z." and the browser reloads by itself. Note the time and the memory use
-  (`free -m` during the build). Repeat on a 1 GB model if you have one.
-- [ ] After the update, `/run/emulationstation/webui-update.status` is owned by `emulationstation`
-  (the `setpriv` write works on a real image), and the System page shows the result once. After a
-  reload the message is gone.
-- [ ] Note how long the Pi 4 needs to come back after the restart. Expected: well inside the 60 s
-  health check budget.
-- [ ] A broken tag (the binary exits at once): the update rolls back. Expected: "The update failed.
-  The old version runs again.", the old version runs, and `/usr/local/bin/emulationstation-web`
-  is the old binary.
-- [ ] Update from a repository on an NFS mount or a fixed mount (`WEBUI_UPDATE_URL=/mnt/...`).
-  A USB stick must be mounted for good (for example with fstab). The web UI mounts sticks only
-  during an import.
-- [ ] Update with an SSH URL and a deploy key (`WEBUI_UPDATE_SSH_KEY` and
-  `WEBUI_UPDATE_KNOWN_HOSTS`). Expected: the check and the update work, and the key file is
-  `0600`, owned by `emulationstation`.
+- [ ] Update by upload on a Pi 4: System page, "Update file (.esu)", "Upload and check", then
+  "Install update". Expected: the page shows version, device, signer and packages, the progress
+  follows, the result is "Version X is installed." and "Restart the device to finish the update."
+  (the hint shows after every ok). `dpkg -s emulationstation-system` shows the new version, and
+  `current.esu` and `previous.esu` are in `/var/lib/emulationstation-system/update/`.
+- [ ] Update by USB stick on a Pi 4: the `.esu` file in the main folder of the stick, USB page,
+  "Find update files", "Use this update file". Expected: the file is staged, nothing on the stick
+  is changed, the stick is unmounted, and the System page shows the checked file.
+- [ ] The online check finds a release: with a newer release on GitHub (2 minutes after the start
+  or after 4 hours) a note shows on every page and "Download update" appears. Download it.
+  Expected: the file is checked like an upload, and nothing is installed until you click. Without
+  internet the System page says "Could not check for updates."
+- [ ] The restart hint: "Restart the device to finish the update." shows after an ok. After the
+  restart the NetworkManager and resolved drop-ins of the bundle are active.
+- [ ] `systemd-run --no-block` and the exit codes: `sudo /usr/lib/emulationstation/priv update-install`
+  as the web user (through the page) starts the unit and returns at once. It reports a busy unit
+  while an update runs (exit 1), and a bad or changed bundle gives exit 2. The page shows the short
+  texts, never raw helper text. Both codes arrive in the web UI unchanged on the real systemd.
+- [ ] A broken bundle (failing `postinst`) rolls back. Expected: the page says "The update failed.
+  The old version runs again.", the old version is installed again, and the web UI and SSH work.
+- [ ] A broken bundle on a device without `current.esu` ends as `failed`: "The update failed.
+  Connect with SSH and look at journalctl -u emulationstation-update." SSH still works.
+- [ ] SSH works during and after the update: keep an SSH session open and open a new one while
+  the update runs, and after it. The firewall still has only 11911, 11944 and ping.
+- [ ] A dropped SSH session during `sudo /usr/lib/emulationstation/update-install --file
+  <bundle.esu>` does not break the install: close the terminal in the middle. Expected: the unit
+  `emulationstation-update` finishes (`systemctl status emulationstation-update`, journal), and
+  the status is `ok` or `rolled-back`.
+- [ ] First install on an old image over SSH: copy the bundle, `tar -xf`, `sudo dpkg -i -G
+  --force-confdef --force-confnew --force-confmiss debs/*.deb` (README.md, "Updates"). Expected: no
+  question, the package is installed, `update-install` exists, and a later update by upload works.
+- [ ] A bundle signed by an unknown key, a bundle of another target and an older version are all
+  refused with a short text, and the staged file is deleted.
+- [ ] A new web UI on an old image (before `update-install`): the section says "This image cannot
+  install updates yet. See the README." and every other page works.
+- [ ] "Upgrade packages" first, then an update: a package that is newer on the device than in the
+  bundle is not downgraded.
+- [ ] `dpkg -s emulationstation-system`: the version is `X.Y.Z` (or `X.Y.Z+own.1` for an own
+  bundle); an own bundle signed with the key in `UPDATE_SIGNERS` installs, one signed with another
+  key does not.
+
+## 12. Package `emulationstation-system` and migration
+
+- [ ] A new image boots with the package installed: `dpkg -s emulationstation-system` shows
+  `Status: install ok installed`, the version and `X-Emustation-Target` of the target.
+- [ ] `systemctl cat nftables` shows the drop-in `emulationstation.conf`, and
+  `sudo nft list ruleset` is the ruleset of `/etc/emulationstation-system/nftables.conf` (only
+  11911, 11944 and ping open). `sudo systemctl reload nftables` loads the same file.
+- [ ] `sudo sshd -t` works while the package is installed or updated (the postinst runs it before
+  it reloads ssh; `/run/sshd` exists).
+- [ ] The `autostart.sh` rewrite of the package works: `/opt/retropie/configs/all` and
+  `autostart.sh` belong to `emulationstation` and are writable by it (the package writes the file
+  as this user on a live device). An own line in `autostart.sh` is kept.
+- [ ] Migration test on an old image (built before the package): install the bundle by hand over
+  SSH (README.md, "Updates"). Expected: `dpkg -i` ends without a question; the old files in
+  `/etc` are kept as `*.pre-package`; `/usr/local` has no old EmuStation files left;
+  `/var/lib/emulationstation-system/firstboot.conf` and `build-report.txt` exist;
+  `systemctl is-enabled emulationstation-web emulationstation-firstboot` (and
+  `emulationstation-cpu` on a Pi 4) says `enabled`, and `systemctl cat` shows the units from
+  `/lib/systemd/system/`; the deploy key `~/.ssh/webui-update` is gone; the web password, the TLS
+  files, the Wi-Fi profiles and `web.conf` are unchanged. The SSH session stays open during the
+  install, and after `sudo reboot` the device boots, SSH and the web UI work.
+- [ ] After the migration the old signers file is in `/etc/emulationstation-system/signers/device`
+  (only when it existed on the old image).

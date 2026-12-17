@@ -23,21 +23,21 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  SCRIPT="$ROOT/overlay/usr/local/lib/emulationstation/wifi-apply"
+  SCRIPT="$ROOT/package/usr/lib/emulationstation/wifi-apply"
   STUBS="$BATS_TEST_TMPDIR/stubs"
   CALLS="$BATS_TEST_TMPDIR/calls"
   mkdir -p "$STUBS"
   : >"$CALLS"
   export CALLS
   export PRIV_TEST_PATH="$STUBS:/usr/bin:/bin"
-  export PRIV_TEST_NMWIFI="$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  export PRIV_TEST_NMWIFI="$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   export PRIV_TEST_ROOT="$BATS_TEST_TMPDIR/root"
   export PRIV_TEST_SYS_NET="$BATS_TEST_TMPDIR/sysnet"
   export PRIV_TEST_LOCK="$BATS_TEST_TMPDIR/wifi.lock"
   mkdir -p "$PRIV_TEST_ROOT" "$PRIV_TEST_SYS_NET/wlan0/wireless"
   export INVOCATION_ID=0123456789abcdef
   WS_ROOT=$PRIV_TEST_ROOT
-  # shellcheck source=overlay/usr/local/lib/emulationstation/nmwifi.sh
+  # shellcheck source=package/usr/lib/emulationstation/nmwifi.sh
   . "$PRIV_TEST_NMWIFI"
   # shellcheck source=test/lib/wifi-set-cases.sh
   . "$ROOT/test/lib/wifi-set-cases.sh"
@@ -51,7 +51,7 @@ setup() {
 # calls_of <cmd> : the recorded calls of one stub
 calls_of() { grep "^$1 " "$CALLS" || true; }
 
-WS_ACT='systemd-run --on-active=3 --collect --unit=emulationstation-wifi-activate -- /usr/local/lib/emulationstation/wifi-apply activate'
+WS_ACT='systemd-run --on-active=3 --collect --unit=emulationstation-wifi-activate -- /usr/lib/emulationstation/wifi-apply activate'
 WS_UNITS='emulationstation-wifi-activate.timer emulationstation-wifi-activate.service'
 
 

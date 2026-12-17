@@ -56,7 +56,7 @@ jail_ok() {
 }
 sshd_line() { has_line etc/ssh/sshd_config.d/10-emulationstation.conf "$1"; }
 nft_conf_ok() {
-  local f=$R/etc/nftables.conf
+  local f=$R/etc/emulationstation-system/nftables.conf
   [ -f "$f" ] &&
     grep -qE '^[[:space:]]*tcp dport \{ 11911, 11944 \} accept[[:space:]]*$' "$f" &&
     grep -qE 'hook input priority filter; policy drop;' "$f" &&
@@ -65,7 +65,7 @@ nft_conf_ok() {
 # nft_hotspot_ok : the two hotspot lines (spec 2026-12-17-wifi-hotspot-design.md 4.4), in the input
 # chain, and the forward chain still drops
 nft_hotspot_ok() {
-  local f=$R/etc/nftables.conf
+  local f=$R/etc/emulationstation-system/nftables.conf
   [ -f "$f" ] &&
     grep -qE '^[[:space:]]*iifname "wlan0" udp sport 68 udp dport 67 accept[[:space:]]*$' "$f" &&
     grep -qE '^[[:space:]]*iifname "wlan0" ip saddr 10\.42\.0\.0/24 meta l4proto \{ tcp, udp \} th dport 53 accept[[:space:]]*$' "$f" &&
@@ -94,7 +94,7 @@ es_owned() {
 autostart_ok() {
   local f="$R/opt/retropie/configs/all/autostart.sh"
   [ -f "$f" ] || return 1
-  [ "$(cat "$f")" = 'exec /usr/local/lib/emulationstation/es-session' ] && return 0
+  [ "$(cat "$f")" = 'exec /usr/lib/emulationstation/es-session' ] && return 0
   grep -q 'EmulationStation autostart is off' "$f" && ! grep -qE '^[[:space:]]*exec[[:space:]]' "$f"
 }
 # webui_custom_ok : the custom web UI folder is a real folder, everything in it belongs to
@@ -108,9 +108,9 @@ webui_custom_ok() {
 # cpu_unit_ok : the boot unit of the CPU speed limit is a oneshot that runs priv cpu-apply and
 # opens nothing (spec 2026-10-31-cpu-limit-design.md 3.2)
 cpu_unit_ok() {
-  local f=$R/etc/systemd/system/emulationstation-cpu.service
+  local f=$R/lib/systemd/system/emulationstation-cpu.service
   grep -qx 'Type=oneshot' "$f" 2>/dev/null &&
-    grep -qx 'ExecStart=/usr/local/lib/emulationstation/priv cpu-apply' "$f" &&
+    grep -qx 'ExecStart=/usr/lib/emulationstation/priv cpu-apply' "$f" &&
     ! grep -qE 'Listen|Socket|Port' "$f"
 }
 # c64music_ok : when VICE's vsid is in the image, es_systems.cfg has the c64music system for .sid
@@ -134,18 +134,10 @@ vice_joy_ok() {
     grep -qx 'KeySetEnable=1' "$rc" && grep -qx 'KeySet1Fire=32' "$rc" && grep -qx 'KeySet2Fire=13' "$rc" &&
     grep -qx '0 1 2 2 0 1' "$R/opt/retropie/configs/c64/sdl-joymap-C64.vjm" 2>/dev/null
 }
-# webui_install_ok : the self-update script is a root file with mode 0755 (spec
-# 2026-11-02-webui-self-update-design.md 3.2). The owner is checked when the check runs as root
-# (a test root of a normal user has other owners).
-webui_install_ok() {
-  local f=$R/usr/local/lib/emulationstation/webui-install
-  [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || return 1
-  [ "$(id -u)" -ne 0 ] || [ "$(stat -c %u "$f")" = 0 ]
-}
 # wifi_apply_ok : the Wi-Fi root script is a root file with mode 0755 (spec
 # 2026-12-17-wifi-hotspot-design.md 4.9). The owner is checked when the check runs as root.
 wifi_apply_ok() {
-  local f=$R/usr/local/lib/emulationstation/wifi-apply
+  local f=$R/usr/lib/emulationstation/wifi-apply
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || return 1
   [ "$(id -u)" -ne 0 ] || [ "$(stat -c %u:%g "$f")" = 0:0 ]
 }
@@ -153,13 +145,13 @@ wifi_apply_ok() {
 # CPU of this host; for a foreign CPU the caller prints a SKIP line (see webui_version_runnable).
 webui_version_ok() {
   local out
-  out=$(timeout 10 "$R/usr/local/bin/emulationstation-web" version 2>/dev/null </dev/null) || return 1
+  out=$(timeout 10 "$R/usr/bin/emulationstation-web" version 2>/dev/null </dev/null) || return 1
   [[ $out =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 # webui_version_runnable : true if the web binary is a script or an ELF file for the CPU of this host
 webui_version_runnable() {
   local kind
-  kind=$(file -b "$R/usr/local/bin/emulationstation-web" 2>/dev/null) || return 1
+  kind=$(file -b "$R/usr/bin/emulationstation-web" 2>/dev/null) || return 1
   case "$kind" in
     *ELF*)
       case "$(uname -m)" in
@@ -171,28 +163,63 @@ webui_version_runnable() {
     *) return 0 ;;
   esac
 }
-# webui_ssh_ok : the deploy key files of the self-update (when set) have the right owner and modes
-webui_ssh_ok() {
-  owned_by_es home/emulationstation/.ssh 700 &&
-    owned_by_es home/emulationstation/.ssh/webui-update 600 &&
-    { [ ! -e "$R/home/emulationstation/.ssh/webui-update-known_hosts" ] ||
-      owned_by_es home/emulationstation/.ssh/webui-update-known_hosts 600; }
+# nft_dropin_ok : the nftables drop-in resets and sets ExecStart and ExecReload to our firewall file
+nft_dropin_ok() {
+  local f=$R/etc/systemd/system/nftables.service.d/emulationstation.conf
+  local cmd='/usr/sbin/nft -f /etc/emulationstation-system/nftables.conf'
+  [ -f "$f" ] &&
+    grep -qxF 'ExecStart=' "$f" && grep -qxF "ExecStart=$cmd" "$f" &&
+    grep -qxF 'ExecReload=' "$f" && grep -qxF "ExecReload=$cmd" "$f"
+}
+# our_units_ok : the web and first boot units are in /lib/systemd/system
+our_units_ok() {
+  [ -f "$R/lib/systemd/system/emulationstation-web.service" ] &&
+    [ -f "$R/lib/systemd/system/emulationstation-firstboot.service" ]
+}
+# package_installed : the image's dpkg status file has emulationstation-system as "install ok
+# installed" (read with awk, so the check also works without dpkg on the host)
+package_installed() {
+  awk 'BEGIN { RS = ""; FS = "\n" }
+    { p = 0; st = 0
+      for (i = 1; i <= NF; i++) {
+        if ($i == "Package: emulationstation-system") p = 1
+        if ($i == "Status: install ok installed") st = 1
+      }
+      if (p && st) found = 1 }
+    END { exit found ? 0 : 1 }' "$R/var/lib/dpkg/status" 2>/dev/null
+}
+# current_esu_ok : the image keeps its own bundle: update/current.esu is a plain file, mode 600, in
+# update/ (mode 700)
+current_esu_ok() {
+  local d=$R/var/lib/emulationstation-system/update
+  [ -d "$d" ] && [ ! -L "$d" ] && [ "$(stat -c %a "$d")" = 700 ] &&
+    [ -f "$d/current.esu" ] && [ ! -L "$d/current.esu" ] && [ -s "$d/current.esu" ] &&
+    [ "$(stat -c %a "$d/current.esu")" = 600 ]
+}
+# no_old_lib : nothing is left at the old paths below /usr/local
+no_old_lib() {
+  [ ! -e "$R/usr/local/lib/emulationstation" ] && [ ! -e "$R/usr/local/bin/emulationstation-web" ]
+}
+# update_install_ok : the update root script is a root file with mode 0755 (spec
+# 2026-12-17-update-bundle-design.md 4.6). The owner is checked when the check runs as root.
+update_install_ok() {
+  local f=$R/usr/lib/emulationstation/update-install
+  [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || return 1
+  [ "$(id -u)" -ne 0 ] || [ "$(stat -c %u:%g "$f")" = 0:0 ]
+}
+# checks_package : the package checks of the app layer (installed package, kept bundle, no old paths)
+checks_package() {
+  check "package emulationstation-system is installed (dpkg status)" package_installed
+  check "bundle kept as /var/lib/emulationstation-system/update/current.esu (600, folder 700)" current_esu_ok
+  check "update-install: root file, mode 755" update_install_ok
+  check "no /usr/local/lib/emulationstation and no /usr/local/bin/emulationstation-web" no_old_lib
 }
 checks_webui_update() {
-  local k
-  check "webui-install: root file, mode 755" webui_install_ok
-  for k in UPDATE_URL UPDATE_SIGNERS_FILE UPDATE_SSH_KEY_FILE UPDATE_KNOWN_HOSTS_FILE; do
-    check "web.conf: $k present" web_conf_key "$k"
-  done
+  check "web.conf: UPDATE_URL present" web_conf_key UPDATE_URL
   if webui_version_runnable; then
     check "emulationstation-web version prints x.y.z" webui_version_ok
   else
     echo "SKIP: emulationstation-web version (the binary is for another CPU than this host)"
-  fi
-  if [ -e "$R/home/emulationstation/.ssh/webui-update" ]; then
-    check "self-update SSH key: .ssh 700, key and known_hosts 600, owner emulationstation" webui_ssh_ok
-  else
-    echo "SKIP: self-update SSH key (no key file in the image)"
   fi
 }
 ui_dir_set() { grep -qx 'UI_DIR=/home/emulationstation/webui-custom' "$R/etc/emulationstation-web/web.conf" 2>/dev/null; }
@@ -206,16 +233,16 @@ no_build_leftovers() {
 sudoers_ok() {
   local f=$R/etc/sudoers.d/emulationstation
   [ "$(stat -c %a "$f" 2>/dev/null)" = 440 ] &&
-    grep -qxF 'emulationstation ALL=(root) NOPASSWD: /usr/sbin/reboot, /usr/sbin/poweroff, /usr/local/lib/emulationstation/priv' "$f"
+    grep -qxF 'emulationstation ALL=(root) NOPASSWD: /usr/sbin/reboot, /usr/sbin/poweroff, /usr/lib/emulationstation/priv' "$f"
 }
 boot_example_ok() {
   [ -s "$R/$BOOT/emulationstation.txt.example" ] &&
     cmp -s "$R/$BOOT/emulationstation.txt.example" "$ROOT/overlay/boot-template/emulationstation.txt.example"
 }
 firstboot_ok() {
-  [ -x "$R/usr/local/lib/emulationstation/firstboot" ] &&
-    [ -f "$R/usr/local/lib/emulationstation/firstboot.conf" ] &&
-    grep -qx "BOOT_DIR=/$BOOT" "$R/usr/local/lib/emulationstation/firstboot.conf"
+  [ -x "$R/usr/lib/emulationstation/firstboot" ] &&
+    [ -f "$R/var/lib/emulationstation-system/firstboot.conf" ] &&
+    grep -qx "BOOT_DIR=/$BOOT" "$R/var/lib/emulationstation-system/firstboot.conf"
 }
 no_boot_user_file() { [ ! -e "$R/$BOOT/emulationstation.txt" ] && [ ! -e "$R/$BOOT/emulationstation.txt.applied" ]; }
 
@@ -231,7 +258,7 @@ usb_module_present() {
 # module report (--report) or in the report that app-35-usb.sh wrote into the image
 usb_reported() {
   local f line="usb $2 missing for kernel $1"
-  for f in "$REPORT" "$R/usr/local/lib/emulationstation/build-report.txt"; do
+  for f in "$REPORT" "$R/var/lib/emulationstation-system/build-report.txt"; do
     if [ -n "$f" ] && [ -f "$f" ] && sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$f" | grep -qxF "$line"; then return 0; fi
   done
   return 1
@@ -244,7 +271,7 @@ in_image() {
   done
   return 1
 }
-helper_has_usb_list() { grep -q 'usb-list' "$R/usr/local/lib/emulationstation/priv" 2>/dev/null; }
+helper_has_usb_list() { grep -q 'usb-list' "$R/usr/lib/emulationstation/priv" 2>/dev/null; }
 
 checks_usb() {
   local d k m t
@@ -276,6 +303,7 @@ checks_security() {
   check "sshd drop-in: MaxAuthTries 5" sshd_line "MaxAuthTries 5"
   check "nftables.conf: policy drop, only tcp 11911 and 11944" nft_conf_ok
   check "nftables.conf: DHCP and DNS lines for the hotspot" nft_hotspot_ok
+  check "nftables drop-in: ExecStart and ExecReload use /etc/emulationstation-system/nftables.conf" nft_dropin_ok
   check "wifi-apply: root file, mode 755" wifi_apply_ok
   check "NetworkManager drop-in: firewall-backend=none" has_line etc/NetworkManager/conf.d/emulationstation.conf firewall-backend=none
   check "fail2ban: backend systemd" ini_is "$R/etc/fail2ban/jail.d/emulationstation.conf" DEFAULT backend systemd
@@ -284,7 +312,7 @@ checks_security() {
   check "fail2ban jail emulationstation-web (11944, 5 tries, 1h, 1h)" jail_ok emulationstation-web 11944 emulationstation-web
   check "fail2ban filter emulationstation-web exists" test -s "$R/etc/fail2ban/filter.d/emulationstation-web.conf"
   check "sudoers: NOPASSWD only for reboot, poweroff and the helper (mode 440)" sudoers_ok
-  check "priv helper is executable" test -x "$R/usr/local/lib/emulationstation/priv"
+  check "priv helper is executable" test -x "$R/usr/lib/emulationstation/priv"
   check "theme es-epicnoir is installed" es_theme_ok
   check "es_settings.cfg: ThemeSet es-epicnoir" es_themeset_ok
   check "es_settings.cfg: owner emulationstation (ES saves its settings)" es_owned es_settings.cfg
@@ -293,6 +321,7 @@ checks_security() {
 
 checks_units() {
   check "ssh.service enabled" is_wanted multi-user.target ssh.service
+  check "units: emulationstation-web.service and emulationstation-firstboot.service in /lib/systemd/system" our_units_ok
   check "ssh.socket not enabled" no_ssh_socket
   check "nftables.service enabled" is_wanted multi-user.target nftables.service
   check "fail2ban.service enabled" is_wanted multi-user.target fail2ban.service
@@ -306,7 +335,8 @@ checks_units() {
   check "shell tools: mc is in the image" in_image mc
   check "shell tools: ifconfig (net-tools) is in the image" in_image ifconfig
   check "profile.d: sbin folders in PATH for login shells" test -s "$R/etc/profile.d/20-emulationstation-sbin.sh"
-  check "profile.d: emulationstation on tty1 starts the session" grep -q 'exec "${ES_SESSION:-/usr/local/lib/emulationstation/es-session}"' "$R/etc/profile.d/30-emulationstation-session.sh"
+  # shellcheck disable=SC2016  # the literal text of the profile.d file
+  check "profile.d: emulationstation on tty1 starts the session" grep -q 'exec "${ES_SESSION:-/usr/lib/emulationstation/es-session}"' "$R/etc/profile.d/30-emulationstation-session.sh"
 }
 
 checks_firstboot() {

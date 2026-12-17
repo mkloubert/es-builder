@@ -15,7 +15,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# write_autostart from provision/common/app-20-es.sh: the two forms of RetroPie's autostart.sh.
+# read_autostart from provision/common/app-20-es.sh (ES_AUTOSTART from build.env). The tests of
+# write_autostart moved with the function to provision-pkg.bats (package 20-es.sh).
 # shellcheck disable=SC2016,SC2034
 
 bats_require_minimum_version 1.5.0
@@ -25,41 +26,6 @@ setup() {
   # shellcheck source=provision/common/app-20-es.sh
   . "$ROOT/provision/common/app-20-es.sh"
   F="$BATS_TEST_TMPDIR/autostart.sh"
-}
-
-@test "write_autostart yes: exec line only" {
-  write_autostart "$F" yes
-  [ "$(cat "$F")" = 'exec /usr/local/lib/emulationstation/es-session' ]
-  [ "$(stat -c %a "$F")" = 644 ]
-}
-
-@test "write_autostart no: hint, no exec" {
-  write_autostart "$F" no
-  [ "$(cat "$F")" = '# EmulationStation autostart is off (build.conf ES_AUTOSTART=no).
-echo "EmulationStation autostart is off. To start it, type:"
-echo "  exec /usr/local/lib/emulationstation/es-session"' ]
-  run ! grep -q '^exec' "$F"
-  run bash "$F"
-  [ "$status" -eq 0 ]
-  [ "$output" = 'EmulationStation autostart is off. To start it, type:
-  exec /usr/local/lib/emulationstation/es-session' ]
-}
-
-@test "write_autostart: wrong or missing value -> error, no file" {
-  run write_autostart "$F" maybe
-  [ "$status" -ne 0 ]
-  run write_autostart "$F" ""
-  [ "$status" -ne 0 ]
-  [ ! -e "$F" ]
-  [ -z "$(ls "$BATS_TEST_TMPDIR" | grep autostart)" ]
-}
-
-@test "write_autostart: second run gives the same file" {
-  write_autostart "$F" no
-  local a
-  a=$(sha256sum <"$F")
-  write_autostart "$F" no
-  [ "$(sha256sum <"$F")" = "$a" ]
 }
 
 @test "read_autostart: value from build.env; CFG_EPICNOIR_REF and die stay as they are" {
@@ -84,4 +50,28 @@ echo "  exec /usr/local/lib/emulationstation/es-session"' ]
   [ "$status" -ne 0 ]
   PROVISION_LIB="$ROOT/builder/lib" run read_autostart "$BATS_TEST_TMPDIR/nothing"
   [ "$status" -ne 0 ]
+}
+
+@test "install_autostart: RetroPie autostart, then autostart.sh from the package's write_autostart" {
+  local r="$BATS_TEST_TMPDIR/r" stubs="$BATS_TEST_TMPDIR/stubs"
+  mkdir -p "$r/usr/lib/emulationstation" "$r/etc/systemd/system/getty@tty1.service.d" "$r/etc/profile.d" "$stubs"
+  cp -a "$ROOT/package/usr/lib/emulationstation/provision" "$r/usr/lib/emulationstation/"
+  printf '#!/bin/bash\necho "chown $*" >>"%s/calls"\n' "$BATS_TEST_TMPDIR" >"$stubs/chown"
+  chmod +x "$stubs/chown"
+  PATH="$stubs:$PATH"
+  PROVISION_ROOT=$r
+  R=$r
+  # rp autostart enable: what RetroPie writes
+  rp() {
+    printf '[ "$(tty)" = "/dev/tty1" ]\n' >"$r/etc/profile.d/10-retropie.sh"
+    printf '[Service]\nExecStart=-/sbin/agetty --autologin emulationstation --noclear %%I $TERM\n' \
+      >"$r/etc/systemd/system/getty@tty1.service.d/autologin.conf"
+  }
+  CFG_ES_AUTOSTART=yes
+  install_autostart
+  [ "$(cat "$r/opt/retropie/configs/all/autostart.sh")" = 'exec /usr/lib/emulationstation/es-session' ]
+  grep -qx "chown emulationstation:emulationstation $r/opt/retropie/configs/all/autostart.sh" "$BATS_TEST_TMPDIR/calls"
+  CFG_ES_AUTOSTART=no
+  install_autostart
+  grep -qx '# EmulationStation autostart is off (build.conf ES_AUTOSTART=no).' "$r/opt/retropie/configs/all/autostart.sh"
 }

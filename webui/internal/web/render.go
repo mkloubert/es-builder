@@ -85,9 +85,8 @@ type Page struct {
 	Crumb        []string // breadcrumb parts, for example ["02", "GAMES", "SUPER NINTENDO"]
 	CertWarning  bool
 	CertDaysLeft int
+	UpdateNote   string // newer version known online ("" = none)
 	SourceURL    string // validated http(s) source link for the footer; "" = none
-	UpdateReady  string // newer web UI version found by the last check; "" = none
-	Flash        string // one-time message (result of a web UI update); "" = none
 	Data         any
 }
 
@@ -337,11 +336,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, name, title string
 	if cfg := s.d.Config(); cfg != nil {
 		p.SourceURL = safeSourceURL(cfg.SourceURL)
 	}
-	p.UpdateReady = s.readyVersion()
-	p.Flash = s.takeFlash()
 	if info, _ := s.d.Sysinfo.Collect(s.now()); info.HasCert && info.CertDaysLeft < certWarnDays {
 		p.CertWarning, p.CertDaysLeft = true, info.CertDaysLeft
 	}
+	p.UpdateNote = s.updateNote()
 	b, err := s.render(name, "layout", p)
 	if err != nil {
 		s.logf("render %s: %v", name, err)

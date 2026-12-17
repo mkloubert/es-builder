@@ -15,16 +15,15 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# App layer, in the chroot: first boot setup.
-#  - makes the script /usr/local/lib/emulationstation/firstboot executable (root:root 0755),
-#  - writes /usr/local/lib/emulationstation/firstboot.conf (TARGET_KIND, BOOT_DIR and on rpi4 the
-#    WIFI_COUNTRY of build.env; the script reads it on the device; /etc/emulationstation is owned
-#    by RetroPie, so it is not used),
-#  - writes the drop-in emulationstation-firstboot.service.d/boot-dir.conf with
-#    RequiresMountsFor=<BOOT_DIR> (the path differs per target),
-#  - copies the template /boot-template/emulationstation.txt.example (from overlay/) to the boot
-#    partition (mounted at /boot/firmware for rpi4, /boot/efi for vm) and removes /boot-template,
-#  - enables the unit.
+# App layer, in the chroot: first boot setup, image-only part (spec
+# 2026-12-17-update-bundle-design.md 4.3). The package (provision/40-firstboot.sh) has already set
+# up the script, the unit, the boot-dir drop-in and /var/lib/emulationstation-system/firstboot.conf
+# (TARGET_KIND, BOOT_DIR) and enabled the unit. This script
+#  - rpi4: puts the WIFI_COUNTRY of build.env into firstboot.conf (the first boot script uses it
+#    when emulationstation.txt sets a Wi-Fi network without WIFI_COUNTRY); vm: no such line,
+#  - copies the template /boot-template/emulationstation.txt.example (from overlay/boot-template) to
+#    the boot partition (mounted at /boot/firmware for rpi4, /boot/efi for vm) and removes
+#    /boot-template.
 # The boot partition is FAT: the template is copied with cat, without chown or chmod.
 # Idempotent. Needs CFG_TARGET_KIND (rpi4|vm, set by step 40).
 # Test overrides: PROVISION_ROOT, CHOWN, BUILD_ENV, PROVISION_LIB.
@@ -48,22 +47,17 @@ case "$kind" in
   *) die "CFG_TARGET_KIND must be rpi4 or vm (got '$kind')" ;;
 esac
 
-lib=$R/usr/local/lib/emulationstation
-unit=$R/etc/systemd/system/emulationstation-firstboot.service
+conf=$R/var/lib/emulationstation-system/firstboot.conf
 tpl=$R/boot-template/emulationstation.txt.example
 
-[ -f "$lib/firstboot" ] || die "Script is missing: /usr/local/lib/emulationstation/firstboot (step 40 copies overlay/)"
-[ -f "$unit" ] || die "Unit file is missing: emulationstation-firstboot.service"
+if [ ! -f "$conf" ] || [ -L "$conf" ]; then
+  die "firstboot.conf is missing: /var/lib/emulationstation-system/firstboot.conf (the package makes it)"
+fi
 [ -f "$tpl" ] || die "Template is missing: /boot-template/emulationstation.txt.example"
 [ -d "$R$boot" ] || die "Boot partition is not mounted: $boot"
 
-"$CHOWN" root:root "$lib/firstboot" "$unit"
-chmod 0755 "$lib/firstboot"
-chmod 0644 "$unit"
-
-# rpi4: the Wi-Fi country of the build. firstboot uses it when emulationstation.txt sets a
-# Wi-Fi network without WIFI_COUNTRY (it sets the channels of the country).
-# Read in a subshell, so log.sh does not replace this script's log/die.
+# rpi4: the Wi-Fi country of the build. Read in a subshell, so log.sh does not replace this
+# script's log/die.
 country=""
 if [ "$kind" = rpi4 ] && [ -f "$BUILD_ENV" ]; then
   # shellcheck source=/dev/null
@@ -76,19 +70,15 @@ if [ "$kind" = rpi4 ] && [ -f "$BUILD_ENV" ]; then
   [[ $country =~ ^[A-Z]{2}$ ]] || country=""
 fi
 
-{
-  printf 'TARGET_KIND=%s\nBOOT_DIR=%s\n' "$kind" "$boot"
-  if [ -n "$country" ]; then printf 'WIFI_COUNTRY=%s\n' "$country"; fi
-} >"$lib/firstboot.conf"
-chmod 0644 "$lib/firstboot.conf"
-
-mkdir -p "$unit.d"
-printf '[Unit]\nRequiresMountsFor=%s\n' "$boot" >"$unit.d/boot-dir.conf"
-chmod 0644 "$unit.d/boot-dir.conf"
+# firstboot.conf: the other lines stay; the WIFI_COUNTRY line is replaced (or removed when empty)
+tmp=$(mktemp "$conf.XXXXXX")
+grep -v '^WIFI_COUNTRY=' "$conf" >"$tmp" || true
+if [ -n "$country" ]; then printf 'WIFI_COUNTRY=%s\n' "$country" >>"$tmp"; fi
+chmod 0644 "$tmp"
+"$CHOWN" root:root "$tmp"
+mv -f "$tmp" "$conf"
+log "firstboot.conf: WIFI_COUNTRY=${country:-(none)}"
 
 cat "$tpl" >"$R$boot/emulationstation.txt.example"
 rm -rf "$R/boot-template"
 log "Template copied to $boot"
-
-systemctl enable emulationstation-firstboot.service
-log "emulationstation-firstboot.service enabled ($kind, $boot)"

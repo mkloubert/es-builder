@@ -22,7 +22,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  FILTER="$ROOT/overlay/etc/fail2ban/filter.d/emulationstation-web.conf"
+  FILTER="$ROOT/package/etc/fail2ban/filter.d/emulationstation-web.conf"
 }
 
 need_f2b() {
@@ -74,7 +74,10 @@ matched_lines() {
 
 @test "nftables.conf: syntax check with nft -c" {
   command -v nft >/dev/null || skip "nft missing (runs in the builder container)"
-  run nft -c -f "$ROOT/overlay/etc/nftables.conf"
+  run nft -c -f "$ROOT/package/etc/emulationstation-system/nftables.conf"
   echo "$output"
+  # nft -c needs root (netlink); ./build.sh test runs bats as a normal user and runs this
+  # check as root in its own step (builder/run.sh, step "nft")
+  [[ $output != *"Operation not permitted"* ]] || skip "nft -c needs root (checked by the nft step of run.sh)"
   [ "$status" -eq 0 ]
 }

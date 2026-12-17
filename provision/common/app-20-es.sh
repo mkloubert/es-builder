@@ -15,11 +15,14 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# App layer, in the chroot: EmulationStation session.
+# App layer, in the chroot: EmulationStation session, image-only part (spec
+# 2026-12-17-update-bundle-design.md 4.3). The package (provision/20-es.sh) has already set owner
+# and mode of es-session, the tmpfiles.d file and the autologin drop-in. This script
 #  - enables RetroPie's "autostart" module (autologin on tty1 + /etc/profile.d/10-retropie.sh,
 #    which runs autostart.sh on tty1 only, for user emulationstation only; SSH logins skip it),
-#  - writes autostart.sh: with ES_AUTOSTART=yes it starts our wrapper (es-session) instead of
-#    "emulationstation"; with no it only prints a hint, so tty1 shows a shell (spec
+#  - writes autostart.sh with write_autostart of the package script (the content is the package's,
+#    the choice is build.conf's): with ES_AUTOSTART=yes it starts our wrapper (es-session) instead
+#    of "emulationstation"; with no it only prints a hint, so tty1 shows a shell (spec
 #    2026-10-31-es-autostart-design.md 3.2). The autologin on tty1 stays in both cases.
 #  - installs the EpicNoir theme at CFG_EPICNOIR_REF and makes it the active theme.
 # Checked at RetroPie-Setup f5ebfba6: "retropie_packages.sh autostart enable" calls enable_autostart
@@ -41,14 +44,6 @@ R=${PROVISION_ROOT:-}
 H=$R/home/$U
 THEME_URL=https://github.com/c64-dev/es-theme-epicnoir.git
 THEME_NAME=es-epicnoir
-SESSION=/usr/local/lib/emulationstation/es-session
-
-# set_file <mode> <path> : root:root, given mode; the file must exist
-set_file() {
-  [ -f "$R$2" ] || die "Overlay file is missing: $2"
-  chown root:root "$R$2"
-  chmod "$1" "$R$2"
-}
 
 # set_theme_setting <es_settings.cfg> <theme> : sets <string name="ThemeSet" .../>.
 # ES (RetroPie fork) saves settings as a flat list of elements without a root element, one per
@@ -61,26 +56,6 @@ set_theme_setting() {
     grep -v 'name="ThemeSet"' "$file" >"$tmp" || true
   fi
   printf '<string name="ThemeSet" value="%s" />\n' "$theme" >>"$tmp"
-  chmod 0644 "$tmp"
-  mv -f "$tmp" "$file"
-}
-
-# write_autostart <file> <yes|no> : RetroPie's autostart.sh (run with bash on tty1 at login).
-# yes: start es-session; no: print a hint only. Temp file + rename, mode 0644.
-write_autostart() {
-  local file=$1 mode=$2 tmp
-  case "$mode" in
-    yes | no) ;;
-    *) die "ES_AUTOSTART must be yes or no (found: $mode)" ;;
-  esac
-  tmp=$(mktemp "$file.XXXXXX")
-  if [ "$mode" = yes ]; then
-    printf 'exec %s\n' "$SESSION" >"$tmp"
-  else
-    printf '%s\n' '# EmulationStation autostart is off (build.conf ES_AUTOSTART=no).' \
-      'echo "EmulationStation autostart is off. To start it, type:"' \
-      "echo \"  exec $SESSION\"" >"$tmp"
-  fi
   chmod 0644 "$tmp"
   mv -f "$tmp" "$file"
 }
@@ -98,11 +73,17 @@ rp() {
     env SUDO_USER="$U" __nodialog=1 "${penv[@]}" bash ./retropie_packages.sh "$@")
 }
 
-install_autostart() {
-  set_file 0644 /etc/tmpfiles.d/emulationstation.conf
-  set_file 0644 /etc/systemd/system/getty@tty1.service.d/autologin.conf
-  set_file 0755 /usr/local/lib/emulationstation/es-session
+# load_package_es : loads the functions of the package script 20-es.sh (write_autostart).
+# Its log functions have other names (pv_log, pv_die), so log and die of this script stay.
+load_package_es() {
+  local f=$R/usr/lib/emulationstation/provision/20-es.sh
+  [ -f "$f" ] || die "Package script is missing: /usr/lib/emulationstation/provision/20-es.sh"
+  # shellcheck source=package/usr/lib/emulationstation/provision/20-es.sh
+  . "$f"
+}
 
+install_autostart() {
+  load_package_es
   rp autostart enable
   local hook=$R/etc/profile.d/10-retropie.sh login=$R/etc/systemd/system/getty@tty1.service.d/autologin.conf
   [ -f "$hook" ] || die "autostart hook is missing: /etc/profile.d/10-retropie.sh"

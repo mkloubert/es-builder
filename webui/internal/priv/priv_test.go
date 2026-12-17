@@ -29,6 +29,7 @@ import (
 type fakeRunner struct {
 	calls [][]string
 	out   string
+	err   error // returned by Run
 }
 
 func (f *fakeRunner) Run(ctx context.Context, stdout io.Writer, name string, args ...string) error {
@@ -36,7 +37,7 @@ func (f *fakeRunner) Run(ctx context.Context, stdout io.Writer, name string, arg
 	if stdout != nil {
 		io.WriteString(stdout, f.out)
 	}
-	return nil
+	return f.err
 }
 
 func TestPrivCommandLines(t *testing.T) {
@@ -49,7 +50,7 @@ func TestPrivCommandLines(t *testing.T) {
 	p.AptUpdate(ctx, io.Discard)
 	p.AptUpgrade(ctx, io.Discard)
 	p.Journal(ctx, "ssh")
-	h := "/usr/local/lib/emulationstation/priv"
+	h := DefaultHelper
 	want := [][]string{
 		{"sudo", "-n", h, "f2b-unban", "1.2.3.4"},
 		{"sudo", "-n", h, "reboot"},
@@ -153,22 +154,23 @@ func TestCPUSet(t *testing.T) {
 	}
 }
 
-func TestWebUIInstall(t *testing.T) {
+func TestUpdateInstall(t *testing.T) {
 	f := &fakeRunner{}
 	p := Priv{R: f, Helper: DefaultHelper}
-	for _, bad := range []string{"1.2", "", "01.2.3", "1.2.3;id", "v1.2.3", "1.2.3.4", "1234567.0.0"} {
-		if err := p.WebUIInstall(context.Background(), bad); err == nil {
-			t.Errorf("WebUIInstall(%q): want error", bad)
-		}
-	}
-	if len(f.calls) != 0 {
-		t.Fatalf("runner called for bad values: %v", f.calls)
-	}
-	if err := p.WebUIInstall(context.Background(), "1.2.3"); err != nil {
+	if err := p.UpdateInstall(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(f.calls[0], " "), "sudo -n "+DefaultHelper+" webui-install 1.2.3"; got != want {
-		t.Fatalf("call = %q, want %q", got, want)
+	if len(f.calls) != 1 {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	if got, want := strings.Join(f.calls[0], " "), "sudo -n "+DefaultHelper+" update-install"; got != want {
+		t.Errorf("call = %q, want %q", got, want)
+	}
+	// exit code 2 (an old helper does not know the command) is a usage error
+	f = &fakeRunner{err: codeErr(2)}
+	p = Priv{R: f, Helper: LegacyHelper}
+	if err := p.UpdateInstall(context.Background()); !IsUsage(err) {
+		t.Errorf("exit 2 must be a usage error: %v", err)
 	}
 }
 

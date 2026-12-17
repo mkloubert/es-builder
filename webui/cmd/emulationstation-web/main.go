@@ -27,7 +27,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,15 +34,16 @@ import (
 	"time"
 
 	"emulationstation/webui/internal/bluetooth"
+	"emulationstation/webui/internal/bundle"
 	"emulationstation/webui/internal/config"
 	"emulationstation/webui/internal/controllers"
 	"emulationstation/webui/internal/es"
 	"emulationstation/webui/internal/jobs"
 	"emulationstation/webui/internal/priv"
+	"emulationstation/webui/internal/release"
 	"emulationstation/webui/internal/roms"
 	"emulationstation/webui/internal/sysinfo"
 	"emulationstation/webui/internal/systems"
-	"emulationstation/webui/internal/update"
 	"emulationstation/webui/internal/usb"
 	"emulationstation/webui/internal/web"
 )
@@ -200,38 +200,6 @@ func (h *cfgHolder) set(c *config.Config) error {
 	return nil
 }
 
-// setupUpdate <cfg> <p> <ver> <logw> : builds the self-update parts. Both
-// results are nil when UPDATE_URL is empty. A failing state folder is logged
-// and the web UI keeps serving.
-func setupUpdate(cfg *config.Config, p priv.Priv, ver string, logw io.Writer) (*update.Updater, *update.Checker) {
-	if cfg.UpdateURL == "" {
-		return nil, nil
-	}
-	base := filepath.Join(cfg.Paths.StateDir, "update")
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		fmt.Fprintln(logw, "update folder:", err)
-	}
-	g := update.Git{R: update.ExecRunner{}, S: update.Settings{
-		URL:            cfg.UpdateURL,
-		SignersFile:    cfg.UpdateSignersFile,
-		SSHKeyFile:     cfg.UpdateSSHKeyFile,
-		KnownHostsFile: cfg.UpdateKnownHostsFile,
-	}}
-	cur, _ := update.ParseVersion(ver)
-	up := &update.Updater{
-		Git:     g,
-		Fetch:   update.HTTPFetcher{},
-		R:       update.ExecRunner{},
-		Install: func(ctx context.Context, v string) error { return p.WebUIInstall(ctx, v) },
-		Statfs:  update.DiskFree,
-		Base:    base,
-		UIDir:   cfg.UIDir,
-		GOARCH:  runtime.GOARCH,
-	}
-	ck := &update.Checker{Git: g, File: filepath.Join(base, "check.json"), Current: cur}
-	return up, ck
-}
-
 func serve(ctx context.Context, cfgPath string, logw io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -265,11 +233,6 @@ func serve(ctx context.Context, cfgPath string, logw io.Writer) error {
 	runner := priv.ExecRunner{}
 	privHelper := priv.Priv{R: runner, Helper: helper}
 
-	updater, checker := setupUpdate(cfg, privHelper, version, logw)
-	if checker != nil {
-		go checker.Run(ctx)
-	}
-
 	var btMgr *bluetooth.Manager
 	mgr := &bluetooth.Manager{}
 	if bus, err := bluetooth.NewDBus(mgr.Window()); err != nil {
@@ -279,7 +242,22 @@ func serve(ctx context.Context, cfgPath string, logw io.Writer) error {
 		btMgr = mgr
 	}
 
+	var rc *release.Checker
+	if cfg.UpdateURL != "" && helper != priv.LegacyHelper && bundle.HasSigners(web.DefaultSigners()) {
+		// Ruling: UPDATE_URL is read once at start; a change needs a restart — there is no
+		// settings page for it — cost if wrong: one restart.
+		rc = &release.Checker{URL: cfg.UpdateURL, Version: version,
+			Probe: func(ctx context.Context) (string, string, bool) {
+				ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				v, t, err := bundle.Installed(ctx, runner)
+				return v, t, err == nil
+			}}
+		go rc.Loop(ctx)
+	}
+
 	h := web.NewHandler(web.Deps{
+		Release:      rc,
 		ConfigPath:   cfgPath,
 		Config:       holder.get,
 		SetConfig:    holder.set,
@@ -299,8 +277,6 @@ func serve(ctx context.Context, cfgPath string, logw io.Writer) error {
 		},
 		Runner:  runner,
 		LogW:    logw,
-		Update:  updater,
-		Checker: checker,
 		Version: version,
 	})
 	err = web.ListenAndServeTLS(ctx, cfg, h)

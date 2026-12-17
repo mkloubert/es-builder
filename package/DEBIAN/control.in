@@ -1,0 +1,12 @@
+Package: emulationstation-system
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Marcel Joachim Kloubert <marcel@kloubert.dev>
+Section: misc
+Priority: optional
+Depends: @DEPENDS@
+Homepage: https://github.com/mkloubert/es-builder
+X-Emustation-Target: @TARGET@
+Description: EmuStation Builder system files
+ Services, helpers and settings of an EmuStation image: the web UI
+ service, the firewall, the Wi-Fi hotspot and the first boot setup.

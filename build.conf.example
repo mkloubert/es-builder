@@ -44,16 +44,25 @@ TLS_EXTRA_SANS=
 # empty = no link. Default: upstream repository (for a fork, enter your own URL).
 SOURCE_URL=https://github.com/mkloubert/es-builder
 
-# --- Web UI self-update (see README "Web UI self-update") ------------------
-# Repository the web UI updates from (https://, ssh://, user@host:path, file:// or a folder).
-# Empty = self-update off.
-WEBUI_UPDATE_URL=https://github.com/mkloubert/es-builder
-# File (path in this repository) with allowed signers; set = tags must be signed. Empty = not checked.
-WEBUI_UPDATE_SIGNERS=
-# Private SSH key without passphrase (a read-only deploy key), e.g. update-keys/deploy-key.
-WEBUI_UPDATE_SSH_KEY=
-# known_hosts file for the SSH host (needed when WEBUI_UPDATE_SSH_KEY is set).
-WEBUI_UPDATE_KNOWN_HOSTS=
+# --- Update bundle (see README "Updates") -------------------------------------
+# The repository the device downloads update bundles from. Only https://github.com/<owner>/<repo>.
+# Empty = no online download.
+UPDATE_URL=https://github.com/mkloubert/es-builder
+# File (path in this repository) with your own allowed signers (ssh-keygen format). It is installed
+# on the device as signers/device and accepted next to the release signers. Empty = none.
+# (The old name WEBUI_UPDATE_SIGNERS still works, with a warning.)
+UPDATE_SIGNERS=
+# Private SSH key that signs update bundles on this computer (./build.sh sign, and ./build.sh bundle
+# when it is set), for example ~/.ssh/emustation-release. It must be outside this repository (the
+# builds mount the repository into a container). An absolute path or ~/...; a relative path is taken
+# from the repository root (not from the current folder), so it must lead out of it (../keys/x).
+# Empty: ./build.sh sign uses the SSH agent, ./build.sh bundle does not sign. Image builds always
+# write unsigned bundles.
+UPDATE_SIGNING_KEY=
+# Added to the bundle version: 1.2.3+<suffix>. Lower case letters and digits, optional .number.
+BUNDLE_SUFFIX=
+# Removed keys (a warning is shown when they are set): WEBUI_UPDATE_URL, WEBUI_UPDATE_SSH_KEY,
+# WEBUI_UPDATE_KNOWN_HOSTS.
 
 # --- Wi-Fi (optional; empty = LAN/DHCP only) -----------------------------------
 # WIFI_COUNTRY: two capital letters. On the Raspberry Pi it sets the Wi-Fi channels of your

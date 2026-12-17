@@ -1,0 +1,81 @@
+#!/bin/bash
+# EmuStation Builder
+# Copyright (C) 2026  Marcel Joachim Kloubert
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# preinst install [old-version] : runs before the files are unpacked.
+# First install (no old version, spec 2026-12-17-update-bundle-design.md 4.10): an image from before
+# the package has our files at the old overlay paths in /etc, but no package owns them. Each one is
+# moved to <file>.pre-package, so dpkg installs the new conffiles without a question. A file is only
+# moved when it is a regular file (not a symlink), no package owns it (dpkg-query -S) and its folder
+# belongs to root (root never moves files in a folder of another user). When <file>.pre-package
+# exists already (an earlier attempt), the file is left as it is, so the older copy is not lost. If the install fails,
+# postrm abort-install moves the files back, so sudo and ssh keep their config.
+# The list must stay equal to OLD_ETC in postrm (test/bats/migrate.bats checks this).
+# Test overrides, only honoured when not run as root: PKG_TEST_ROOT (path prefix) and
+# PKG_TEST_ROOT_UID (the owner uid that counts as root).
+set -e
+
+OLD_ETC="/etc/NetworkManager/conf.d/emulationstation.conf
+/etc/fail2ban/filter.d/emulationstation-web.conf
+/etc/fail2ban/jail.d/emulationstation.conf
+/etc/profile.d/20-emulationstation-sbin.sh
+/etc/profile.d/30-emulationstation-session.sh
+/etc/ssh/sshd_config.d/10-emulationstation.conf
+/etc/sudoers.d/emulationstation
+/etc/systemd/resolved.conf.d/10-emulationstation.conf
+/etc/systemd/system/fail2ban.service.d/after-nftables.conf
+/etc/systemd/system/getty@tty1.service.d/autologin.conf
+/etc/systemd/system/nftables.service.d/keep-f2b.conf
+/etc/systemd/system/ssh.socket.d/10-emulationstation.conf
+/etc/tmpfiles.d/emulationstation.conf"
+
+root=""
+root_uid=0
+if [ "$(id -u)" -ne 0 ]; then
+  root=${PKG_TEST_ROOT:-}
+  root_uid=${PKG_TEST_ROOT_UID:-0}
+fi
+
+# move_old <path> : moves one old unowned file to <path>.pre-package (see above)
+move_old() {
+  local f=$root$1 dir
+  dir=${f%/*}
+  [ -f "$f" ] && [ ! -L "$f" ] || return 0
+  if [ -L "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$root_uid" ]; then
+    echo "emulationstation-system: $1 is left as it is (its folder does not belong to root)." >&2
+    return 0
+  fi
+  if dpkg-query -S "$1" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -e "$f.pre-package" ] || [ -L "$f.pre-package" ]; then
+    echo "emulationstation-system: $1 is left as it is ($1.pre-package exists already)." >&2
+    return 0
+  fi
+  mv -fT -- "$f" "$f.pre-package"
+  echo "emulationstation-system: old file moved: $1 -> $1.pre-package" >&2
+}
+
+case "${1-}" in
+  install)
+    if [ -z "${2-}" ]; then
+      for f in $OLD_ETC; do
+        move_old "$f"
+      done
+    fi
+    ;;
+esac
+exit 0

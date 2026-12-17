@@ -1,0 +1,9 @@
+name: no-permissions
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - run: echo hi

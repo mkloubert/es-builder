@@ -598,7 +598,7 @@ c_f2b_survives() {
   web_banned
 }
 c_web_unban() {
-  gsudo /usr/local/lib/emulationstation/priv f2b-unban "$CLIENT_IP" >/dev/null || return 1
+  gsudo /usr/lib/emulationstation/priv f2b-unban "$CLIENT_IP" >/dev/null || return 1
   wait_for 20 web_open
 }
 

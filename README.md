@@ -57,7 +57,7 @@ Edit `build.conf`. The file is plain `KEY=VALUE`. Values are not executed.
   EmulationStation. With `no`, the screen (tty1) logs in user `emulationstation` by itself and
   shows a shell with a hint. To start EmulationStation there, type `emulationstation` (on tty1
   this starts it in its session, so the web UI can control it) or
-  `exec /usr/local/lib/emulationstation/es-session`. While it does not run, the web UI shows
+  `exec /usr/lib/emulationstation/es-session`. While it does not run, the web UI shows
   "EmulationStation is off". It cannot start it, but all other pages work. If EmulationStation
   was started in another way (for example over SSH), the web UI shows "EmulationStation runs
   outside its session" and does not apply changes until you quit it. Games started from the
@@ -78,8 +78,10 @@ Edit `build.conf`. The file is plain `KEY=VALUE`. Values are not executed.
 - `SOURCE_URL`: the link to the source code in the footer of the web UI (AGPL-3.0, section 13).
   The default is this repository. If you publish a changed version, enter the URL of your fork.
   Empty means no link.
-- `WEBUI_UPDATE_URL`, `WEBUI_UPDATE_SIGNERS`, `WEBUI_UPDATE_SSH_KEY`, `WEBUI_UPDATE_KNOWN_HOSTS`
-  (optional): the self-update of the web UI. See [Web UI self-update](#web-ui-self-update).
+- `UPDATE_URL`, `UPDATE_SIGNERS`, `UPDATE_SIGNING_KEY`, `BUNDLE_SUFFIX` (optional): updates and
+  the update bundle. See [Updates](#updates). The old keys
+  `WEBUI_UPDATE_URL`, `WEBUI_UPDATE_SSH_KEY` and `WEBUI_UPDATE_KNOWN_HOSTS` are removed (a warning
+  is shown if they are set). `WEBUI_UPDATE_SIGNERS` is the old name of `UPDATE_SIGNERS`.
 - `WIFI_SSID`, `WIFI_PASSWORD`, `WIFI_COUNTRY` (optional): Wi-Fi. Empty means LAN with DHCP.
   The image connects to this network at boot (WPA2/WPA3 personal; open networks are not supported).
   On the Raspberry Pi, Wi-Fi is on from the first boot (the build and the first boot turn the
@@ -107,6 +109,8 @@ Edit `build.conf`. The file is plain `KEY=VALUE`. Values are not executed.
 ./build.sh all         # all three, one after the other
 ./build.sh cert        # new server certificate only (see "Renew the certificate")
 ./build.sh test        # shellcheck, bats and Go tests in the builder container
+./build.sh bundle rpi4 # only the update bundle of a target (see "Update bundle")
+./build.sh sign out/emustation-rpi4-1.2.3.esu   # sign a bundle on this computer
 ```
 
 Options:
@@ -136,6 +140,8 @@ In `out/`:
 | `emulationstation-vm-<arch>-<date>.raw` | VM disk, raw (for VirtualBox) |
 | `emulationstation-ca.crt` | CA certificate for your browser and OS |
 | `build-report.txt` | Emulator modules that failed to build, xpadneo state, notes |
+| `emustation-<target>-<version>.esu` | Update bundle of the target (not signed) |
+| `base-packages-<target>.list` | Packages of the base layer (see "Update bundle") |
 | `logs/` | One log per target and step |
 
 Read `build-report.txt` after each build. If an emulator module failed, it is listed there and its
@@ -143,6 +149,96 @@ systems are missing in EmulationStation.
 
 `secrets/` holds the CA key. It stays on your computer and is never put into an image. Keep it:
 the same CA is used for all later builds, so you import it only once.
+
+### Update bundle
+
+Every image build installs the system files as one Debian package, `emulationstation-system`, from
+an update bundle, and writes that bundle to `out/emustation-<target>-<version>.esu`. The image
+keeps a copy as `/var/lib/emulationstation-system/update/current.esu`. The bundle holds the package
+and the packages it needs that the base layer does not have. Finding and downloading them needs
+internet, also during an image build.
+
+- The version is `X.Y.Z` from the highest `webui-vX.Y.Z` tag (`0.0.0` without a tag), plus
+  `+<BUNDLE_SUFFIX>` when that key is set.
+- `./build.sh bundle <target>` builds only the bundle, without an image. It needs the list of the
+  base layer packages in `package/base-packages/<target>.list`. A full image build writes this list
+  to `out/base-packages-<target>.list`: copy it to `package/base-packages/<target>.list` and commit
+  it. A full build warns when its new list differs from the committed one. The dependencies are
+  found in a Debian 12 container (pinned in `builder/bundle-images.txt`; `rpi4` adds the Raspberry
+  Pi OS archive).
+- The builds make unsigned bundles. Only signed bundles can be installed on a device.
+  `./build.sh sign <file.esu>` signs a bundle on this computer with `UPDATE_SIGNING_KEY` (a private
+  SSH key outside this repository, for example `~/.ssh/emustation-release`; empty = the first key of
+  your SSH agent). Give an absolute path or `~/…`. A relative path is taken from the repository
+  root, not from the current folder, so it only works when it leads out of the repository, like
+  `../keys/emustation-release`. A relative bundle file is taken from the current folder. The key
+  never goes into a container; a key inside the repository is refused, because the builds mount the
+  repository into a container.
+  `./build.sh bundle` also signs the new bundle when `UPDATE_SIGNING_KEY` is set. A bundle that is
+  signed already is not signed again.
+
+What the package holds (the source is the folder `package/` of this repository):
+
+- the web UI binary `/usr/bin/emulationstation-web`, the root helpers and scripts in
+  `/usr/lib/emulationstation/`, and our systemd units in `/lib/systemd/system/`,
+- our config files in `/etc` (sudoers, SSH, fail2ban, NetworkManager, the unit drop-ins) and the
+  firewall `/etc/emulationstation-system/nftables.conf`. An update always installs the new version of
+  these files; a hand edit is kept as `<file>.dpkg-old`,
+- the provisioning scripts `/usr/lib/emulationstation/provision/`, which run after each install.
+
+The package never changes device data: passwords, keys, the TLS files, Wi-Fi profiles, the values in
+`web.conf`, `signers/device` and `/var/lib/emulationstation-system/` (`firstboot.conf`,
+`build-report.txt`) stay as they are. Check the installed version on the device with
+`dpkg -s emulationstation-system`.
+
+
+### GitHub release workflow (owner setup)
+
+`.github/workflows/test.yml` runs `./build.sh test` on every push and pull request.
+`.github/workflows/release.yml` runs on a tag `webui-vX.Y.Z`: it tests, builds the bundle of each
+target (unsigned, no secrets), then signs the bundles and makes a GitHub release with them. One
+time setup:
+
+1. Make a release key with no passphrase: `ssh-keygen -t ed25519 -N '' -f ~/.ssh/emustation-release`.
+2. In the GitHub repository, make the environment `release` (Settings, Environments) and add
+   yourself as a required reviewer. Under "Deployment branches and tags" allow only the tag
+   pattern `webui-v*`. Add the secret `UPDATE_SIGNING_KEY` to this environment: the
+   content of the private key file. Then delete the private key file from any shared place and
+   keep one copy safe.
+3. Put the public key (`~/.ssh/emustation-release.pub`) into `package/update-signers` as one allowed signer
+   line (`release ssh-ed25519 AAAA...`). Only images built after this change trust the key.
+4. Commit the base package lists `package/base-packages/<target>.list` (see above). The bundle job
+   stops without them.
+5. Optional: a tag ruleset (Settings, Rules) so that only you can create tags `webui-v*`.
+6. Push the tag: `webui-vX.Y.Z`. Open the run and approve the `release` job. A tag that has a
+   release already makes the job fail. It never overwrites a release.
+
+Only the `release` job can read the key. It writes the key to a temporary file with mode 0600
+outside the checkout and removes it at the end, also when a step fails. A run started by hand
+(`workflow_dispatch`, also on a tag) only builds the bundles as artifacts. The tag must be exactly
+`webui-vX.Y.Z` and point at the built commit, and the release must hold exactly the three bundles of
+that version (`scripts/check-release-tag.sh`).
+
+The `ubuntu-24.04-arm` runners are free on public repositories. A private repository may need a
+paid plan for them.
+
+Releases normally come from `main`. The `release` job checks the signatures of the bundles against
+`package/update-signers` before it makes the release, and it fails early when that file has no key.
+A tag with a lower version than the highest `webui-v*` tag (a fix of an old line) is not marked as
+the "latest" release.
+
+#### First release checklist
+
+- [ ] Release key without a passphrase, environment `release` (required reviewer, tags `webui-v*`)
+      and the secret `UPDATE_SIGNING_KEY` (steps 1 and 2 above).
+- [ ] The public key is in `package/update-signers` (step 3).
+- [ ] Three full image builds (`rpi4`, `vm-amd64`, `vm-arm64`), and `package/base-packages/*.list`
+      committed (step 4).
+- [ ] The Maintainer e-mail in `package/DEBIAN/control.in` is set (it is a placeholder today).
+- [ ] `./build.sh test` ran once (it runs lintian and actionlint in the container).
+- [ ] A locally signed test bundle is installed on a Pi and on a VM by upload, by USB and by SSH,
+      and one rollback is forced with a broken test bundle.
+- [ ] The first tag run is watched, including the jobs on `ubuntu-24.04-arm`.
 
 ## Flash the Raspberry Pi image
 
@@ -361,68 +457,129 @@ Lower speeds make heavy games slower. A heat sink or a fan helps more than a low
 The web UI never changes `config.txt` and never sets a speed above the board's own top speed.
 The VM images do not show the tab.
 
-## Web UI self-update
+## Updates
 
-The web UI can update itself from a Git repository, so you do not need a new image for a new web
-UI version.
+The device installs an update bundle (`.esu`, see [Update bundle](#update-bundle)). The bundle
+holds the package `emulationstation-system` with the web UI and all system files. There are three
+ways to get the file, and one way to install it. Only a **signed** bundle is installed, and only a
+newer version. The update never installs by itself: you always click "Install update".
 
-How it works:
+Get the file (System page, section "Update"):
 
-- Every 4 hours (the first check 2 minutes after the start) the web UI looks for tags named
-  `webui-v<major>.<minor>.<patch>`, for example `webui-v0.1.2`. If the highest tag is newer than
-  the running version, every page shows a note, and the System page has the button "Update now".
-- The update needs a click of a logged-in user. It clones the tag, builds the new binary on the
-  device, swaps it in and restarts the service. This takes 5 to 15 minutes. It needs 1.5 GB of
-  free space under `/var/lib/emulationstation-web`. The browser reloads by itself after the
-  restart.
-- Jobs that wait behind a running update (uploads, scrapes) are stopped by the restart. Start them
-  after the update.
-- After the restart the new service must answer a health check within 60 seconds. If it does not,
-  the old binary is put back automatically, and the System page says "The update failed. The old
-  version runs again."
-- The version of the running binary is shown on the System page. On the device you can also run
-  `emulationstation-web version`. A build without a `webui-v*` tag has the version `0.0.0`.
+1. **Upload:** choose the file in "Update file (.esu)" and click "Upload and check".
+2. **USB stick:** copy the file to the main folder of the stick. On the USB page click "Find update
+   files" for the stick, then "Use this update file". Nothing on the stick is changed or deleted.
+3. **Online:** the web UI asks the GitHub releases of `UPDATE_URL` 2 minutes after the start and
+   then every 4 hours. If a newer version for this device is there, every page shows a note and
+   the System page has "Download update". The download goes to the same place as an upload (HTTPS
+   only, at most 300 MB). It needs an internet connection and sends no login or token. If the check
+   does not work, the page says "Could not check for updates." and you can still use 1 or 2.
 
-Keys in `build.conf` (all optional):
+Then the page shows version, device, signer, packages and size. Click "Install update".
 
-- `WEBUI_UPDATE_URL`: the repository. The default is this repository. Empty turns the self-update
-  off. Allowed: `https://host/path`, `ssh://[user@]host[:port]/path`, `user@host:path`,
-  `file:///folder` and `/folder` (a local repository). The folder must be mounted all the time,
-  for example an NFS mount or a fixed mount in `/etc/fstab`. A USB stick works only if it is
-  mounted for good. The web UI mounts sticks only during an import, at `/run/emulationstation-usb`.
-  User info in an `https://` URL is not allowed.
-- `WEBUI_UPDATE_SIGNERS`: a file in this repository (for example `update-keys/allowed_signers`).
-  If it is set, a tag must have a valid SSH signature from a key in this file. Lightweight
-  (unsigned) tags work only when no signers file is set.
-- `WEBUI_UPDATE_SSH_KEY` and `WEBUI_UPDATE_KNOWN_HOSTS`: a private key without a passphrase (use a
-  read-only deploy key) and a `known_hosts` file for the SSH host. If you set the key, you must set
-  `known_hosts` too.
+What is checked (the web UI first, then the root helper again on its own copy):
 
-The three file paths are relative to this repository (no absolute paths). They must be regular files inside it, not in `secrets/` or `out/`,
-and not symlinks. Put them into the folder `update-keys/` (it is ignored by git). The files go
-into the image: the signers file to `/etc/emulationstation-web/update-signers`, the key and
-`known_hosts` to `/home/emulationstation/.ssh/` (mode 0600). Without these keys in `build.conf`,
-you can still put a key into `~/.ssh` on the device by hand and set the paths in `web.conf`.
+- the format and the manifest, the device type (`rpi4`, `vm-amd64`, `vm-arm64`) and the size,
+- the version is newer than the installed one (an older or equal version is refused),
+- the bundle format. "This update needs a newer image." means the bundle has a newer format than
+  this image understands. Install a newer image first,
+- the SSH signature, against the signers files `/etc/emulationstation-system/signers/release` (the
+  release key of this project) and `signers/device` (your own key, from `UPDATE_SIGNERS`),
+- the content: only the package `emulationstation-system` and the packages it needs, and each file
+  against its checksum. A bundle with other packages is refused.
 
-Make a signed tag (SSH signatures):
+If no signer is on the image, the page says "Updates are off. This image has no update key."
+
+While it runs, the page shows the progress (it reloads by itself). The web UI restarts during the
+update, so the page may be away for a moment. After the install the device checks itself (sudo
+rules, SSH, firewall, the services and the web UI) within 2 minutes. If that fails, the
+**previous bundle is installed again** by itself. The status texts are:
+
+- "Version X is installed." Then: "Restart the device to finish the update." (shown after every
+  successful update, because some network settings work only after a restart),
+- "The update failed. The old version runs again." (rolled back),
+- "The update failed. Connect with SSH and look at journalctl -u emulationstation-update." (no
+  older bundle, or the rollback failed too). SSH and the firewall are never stopped by an update.
+
+The two last bundles stay on the device as `current.esu` and `previous.esu` in
+`/var/lib/emulationstation-system/update/`.
+
+### Install over SSH
+
+Over SSH (port 11911), as root with `sudo`:
 
 ```bash
-git config gpg.format ssh
-git config user.signingkey ~/.ssh/id_ed25519.pub
-git tag -s webui-v0.1.2 -m "Web UI 0.1.2"
-git push origin webui-v0.1.2
+scp -P 11911 emustation-rpi4-1.2.3.esu emulationstation@<device>:/tmp/
+ssh -p 11911 emulationstation@<device> sudo /usr/lib/emulationstation/update-install --file /tmp/emustation-rpi4-1.2.3.esu
 ```
 
-The `allowed_signers` file has one line per key: `<email> <key type> <public key>`, for example
-`me@example.org ssh-ed25519 AAAA...`. Add `namespaces="git"` after the email if you want to limit
-the key to Git. The tag must be an annotated, signed tag.
+It does the same checks and the same install as the web UI. The install runs as the system unit
+`emulationstation-update`, not in your session, so it goes on (and rolls back if needed) when the
+connection drops. The command waits for the result and prints it; the exit code is 0 only when the
+update is installed. The log is in `journalctl -u emulationstation-update`.
 
-On the device, the keys `UPDATE_URL`, `UPDATE_SIGNERS_FILE`, `UPDATE_SSH_KEY_FILE` and
-`UPDATE_KNOWN_HOSTS_FILE` in `/etc/emulationstation-web/web.conf` hold these values. They are read
-when the service starts, so restart the service after you edit `web.conf`.
+### First install on an image from before the package
 
-If the update fails, nothing is lost: the work folder is deleted, and the old version runs. Look
-at `journalctl -u emulationstation-web` for the reason.
+An image that has no `update-install` yet cannot use the way above. Move it to the package by
+hand, once (as root, with `sudo`).
+
+First check the bundle. Download it only from the release page of this repository. Then check the
+signature on your computer. Put the signer line from `package/update-signers` (for example
+`release ssh-ed25519 AAAA...`) into a file `signers`, unpack the bundle, and run:
+
+```bash
+mkdir chk && tar -xf emustation-rpi4-1.2.3.esu -C chk
+ssh-keygen -Y verify -f signers -I release -n emustation-update -s chk/manifest.sig < chk/manifest
+sha256sum chk/debs/*.deb   # compare with the FILE= lines in chk/manifest
+```
+
+It must print "Good "emustation-update" signature for release". Then install:
+
+```bash
+scp -P 11911 out/emustation-rpi4-1.2.3.esu emulationstation@<device>:/tmp/
+ssh -p 11911 emulationstation@<device>
+mkdir /tmp/esu && tar -xf /tmp/emustation-rpi4-1.2.3.esu -C /tmp/esu
+sudo dpkg -i -G --force-confdef --force-confnew --force-confmiss /tmp/esu/debs/*.deb
+sudo reboot
+```
+
+`-G` (`--refuse-downgrade`) skips a package that is already newer on the device (for example after
+"Upgrade packages"), so nothing is downgraded; dpkg says "will not downgrade …, skipping" and goes on.
+This command does not order the packages by their Pre-Depends. That is fine for our bundles,
+because the packages they pre-depend on (such as `dpkg`, `libc6`, `debconf`) are already on every
+image. If dpkg still says "pre-dependency problem", install the named package's `.deb` first with
+`sudo dpkg -i`, then run the command again.
+Use the bundle of the device's target. The first install moves the old system: our old files in
+`/etc` are kept as `<file>.pre-package`, the old units and the old files under `/usr/local` are
+removed, `firstboot.conf` and `build-report.txt` move to `/var/lib/emulationstation-system/`, the
+old SSH deploy key of the self-update and its work folders are removed, and the old signers file
+is copied to `/etc/emulationstation-system/signers/device` (only when root made it and it has only
+signer lines). Your other data stays. If the install stops before the files are unpacked, the old
+files in `/etc` come back. If it stops later (in the setup step), the new files stay: fix the cause
+(see the dpkg output) and run `sudo dpkg --configure -a`.
+
+After this, all later updates use the web UI or `update-install`.
+
+### Signing, own keys and own bundles
+
+- **Release bundles** are built and signed by the GitHub workflow (see
+  [GitHub release workflow](#github-release-workflow-owner-setup)). Images trust the release key
+  from `package/update-signers`.
+- **Your own key:** make a key (`ssh-keygen -t ed25519 -f ~/.ssh/my-update-key`). Put the public
+  key into a file of this repository in `update-keys/` (one signer line, the `allowed_signers`
+  format: `<name> ssh-ed25519 AAAA...`) and set `UPDATE_SIGNERS` to it. The next image trusts it
+  (`signers/device`). Set `UPDATE_SIGNING_KEY` to the private key (outside this repository).
+- **Own bundles:** change the sources, then `./build.sh bundle <target>`. Set `BUNDLE_SUFFIX` (for
+  example `own.1`) so that the version is `X.Y.Z+own.1`: a suffix makes it newer than `X.Y.Z`. Then
+  sign it: `./build.sh sign out/emustation-<target>-<version>.esu`. Install it like any bundle.
+  There is no way to install an unsigned bundle or a plain `.deb` file from the web UI on purpose:
+  a web login must never become root. For other packages use SSH (`sudo apt install ./x.deb`).
+- **Online source:** `UPDATE_URL` (default this repository) is the GitHub repository whose releases
+  the device asks. Empty turns the online check off. Only `https://github.com/<owner>/<repo>`
+  is allowed. On the device the key is `UPDATE_URL` in `/etc/emulationstation-web/web.conf`.
+
+The version of the running web UI is shown on the System page. On the device you can also run
+`emulationstation-web version`.
 
 ## Custom web UI
 
@@ -542,7 +699,8 @@ Only use games you own; an image or stick with ROMs is for you only.
 
 ## Tests
 
-- `./build.sh test` runs shellcheck, the license header check, the bats tests and the Go tests
+- `./build.sh test` runs shellcheck, the license header check, the workflow checks
+  (`scripts/check-workflows.sh`, `actionlint`), the bats tests and the Go tests
   (`go vet`, `go test -race`) in the builder container.
 - Static checks of a finished image (read only, in the builder container):
   ```

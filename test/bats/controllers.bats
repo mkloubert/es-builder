@@ -474,6 +474,7 @@ controller_root() {
 @test "check-license-headers skips user exports in controllers/custom" {
   mkdir -p "$BATS_TEST_TMPDIR/r/scripts" "$BATS_TEST_TMPDIR/r/controllers/custom"
   cp "$ROOT/scripts/check-license-headers.sh" "$BATS_TEST_TMPDIR/r/scripts/"
+  cp "$ROOT/build.sh" "$BATS_TEST_TMPDIR/r/build.sh"
   cp "$FIX/custom-export.xml" "$BATS_TEST_TMPDIR/r/controllers/custom/pad.xml"
   run "$BATS_TEST_TMPDIR/r/scripts/check-license-headers.sh"
   echo "$output"

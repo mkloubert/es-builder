@@ -1,0 +1,9 @@
+name: docker
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker://alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000

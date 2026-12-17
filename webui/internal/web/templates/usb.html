@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </div>
   {{else}}
   <ul class="list">
-    {{range .Devices}}
+    {{range $i, $d := .Devices}}
     <li class="row flex-wrap justify-between gap-y-3">
       <div class="min-w-0 flex-1 basis-56">
         <p class="truncate text-[13.5px] font-semibold" title="{{.Label}}">{{if .Label}}{{.Label}}{{else}}USB stick{{end}}</p>
@@ -40,6 +40,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <input type="hidden" name="device" value="{{.Path}}">
         <button class="btn btn-primary">{{icon "download"}}Import</button>
       </form>
+      <form method="post" action="/usb/update-list" hx-post="/usb/update-list" hx-target="#esu-{{$i}}" hx-swap="innerHTML" hx-disabled-elt="find button">
+        <input type="hidden" name="device" value="{{.Path}}">
+        <button class="btn">{{icon "file-up"}}Find update files</button>
+      </form>
+      <div id="esu-{{$i}}" class="basis-full empty:hidden"></div>
     </li>
     {{end}}
   </ul>

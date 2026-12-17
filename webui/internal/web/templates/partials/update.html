@@ -1,0 +1,75 @@
+{{- /*
+EmuStation Builder
+Copyright (C) 2026  Marcel Joachim Kloubert
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/ -}}
+{{/* The device update section of the System page. It is also the answer of the update POSTs
+and of the status polling (outerHTML swap). It polls every 2 s only while an update runs. */}}
+{{define "update_section"}}<div id="update-section" class="space-y-4"{{if .Running}} hx-get="/partials/update-status" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+{{if .Old}}<p class="text-sm text-muted">This image cannot install updates yet. See the README.</p>
+{{else}}
+{{if .Installed}}<p class="text-sm text-muted">Installed version: <span class="font-mono">{{.Installed}}</span></p>{{end}}
+{{if .Status}}<div role="status" class="banner {{if eq .StatusKind "ok"}}banner-info{{else if eq .StatusKind "running"}}banner-info{{else}}banner-warn{{end}}">{{if eq .StatusKind "running"}}{{icon "loader-circle"}}{{else if eq .StatusKind "ok"}}{{icon "check"}}{{else}}{{icon "triangle-alert"}}{{end}}<span>{{.Status}}{{if .Hint}} {{.Hint}}{{end}}</span></div>{{end}}
+{{if .Problem}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>{{.Problem}}</span></div>{{end}}
+{{if .Off}}<p class="text-sm text-muted">Updates are off. This image has no update key.</p>
+{{else if .Checking}}<p class="text-sm text-muted">Checking …</p>
+{{else if not .Running}}
+{{template "update_online" .}}
+{{if .Staged}}
+<dl class="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+  <dt class="text-dim">Version</dt><dd class="font-mono">{{.Staged.Version}}</dd>
+  <dt class="text-dim">Device</dt><dd class="font-mono">{{.Staged.Target}}</dd>
+  <dt class="text-dim">Signed by</dt><dd class="font-mono">{{.Staged.Signer}}</dd>
+  <dt class="text-dim">Packages</dt><dd class="break-words font-mono text-xs">{{.Staged.Packages}}</dd>
+  <dt class="text-dim">Size</dt><dd>{{.Staged.Size}}</dd>
+</dl>
+<div class="flex flex-wrap gap-3">
+  <form method="post" action="/system/update/install" hx-post="/system/update/install" hx-target="#update-section" hx-swap="outerHTML" hx-confirm="The device installs the update and restarts the web UI. This takes a few minutes."><button class="btn btn-primary">{{icon "download"}}Install update</button></form>
+  <form method="post" action="/system/update/discard" hx-post="/system/update/discard" hx-target="#update-section" hx-swap="outerHTML"><button class="btn">{{icon "x"}}Discard</button></form>
+</div>
+{{else}}
+<form method="post" action="/system/update/upload" enctype="multipart/form-data" hx-post="/system/update/upload" hx-encoding="multipart/form-data" hx-target="#update-section" hx-swap="outerHTML" hx-disabled-elt="find button" class="flex flex-wrap items-end gap-3">
+  <label class="block"><span class="label-mono">Update file (.esu)</span>
+    <input type="file" name="bundle" accept=".esu" required class="mt-1 block text-sm">
+  </label>
+  <button class="btn">{{icon "upload"}}Upload and check</button>
+</form>
+<p class="text-xs text-dim">You can also copy the file to a USB stick (in the main folder) and choose it on the USB page.</p>
+{{end}}
+{{end}}
+{{end}}
+</div>{{end}}
+{{/* Hook of the online update check: it fills this with the "Download update" button. */}}
+{{define "update_online"}}{{if .OnlineVersion}}<div class="space-y-2">
+  <p class="text-sm">Version <span class="font-mono">{{.OnlineVersion}}</span> is available online ({{.OnlineSize}}).</p>
+  <form method="post" action="/system/update/download" hx-post="/system/update/download" hx-target="#update-section" hx-swap="outerHTML" hx-disabled-elt="find button"><button class="btn btn-primary">{{icon "download"}}Download update</button></form>
+</div>{{end}}
+{{if .OnlineFailed}}<p class="text-sm text-muted">Could not check for updates.</p>{{end}}
+{{if .OnlineChecked}}<p class="text-xs text-dim">Last check: {{.OnlineChecked}}</p>{{end}}{{end}}
+
+{{/* The update files on one stick (answer of POST /usb/update-list). */}}
+{{define "usb_updates"}}{{if .Error}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>{{.Error}}</span></div>
+{{else if .Files}}<ul class="list">
+  {{$dev := .Device}}{{range .Files}}
+  <li class="row flex-wrap justify-between gap-3">
+    <div class="min-w-0"><p class="truncate font-mono text-[13px]" title="{{.Name}}">{{.Name}}</p><p class="text-xs text-dim">{{.Size}}</p></div>
+    {{if .TooBig}}<span class="text-xs text-dim">The update file is too big.</span>{{else}}<form method="post" action="/usb/update" hx-post="/usb/update" hx-swap="none" hx-disabled-elt="find button">
+      <input type="hidden" name="device" value="{{$dev}}"><input type="hidden" name="name" value="{{.Name}}">
+      <button class="btn btn-sm">{{icon "download"}}Use this update file</button>
+    </form>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="text-sm text-dim">No update file (.esu) in the main folder of this stick.</p>{{end}}{{end}}

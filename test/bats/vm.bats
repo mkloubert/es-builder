@@ -347,7 +347,8 @@ vm_good_root() {
   mkdir -p "$r/home/emulationstation"
   printf '#!/bin/sh\n' >"$r/opt/retropie/supplementary/emulationstation/emulationstation"
   chmod +x "$r/opt/retropie/supplementary/emulationstation/emulationstation"
-  for m in lr-fceumm lr-snes9x lr-gambatte; do mkdir -p "$r/opt/retropie/libretrocores/$m"; done
+  for m in lr-fceumm lr-snes9x lr-gambatte lr-pcsx-rearmed; do mkdir -p "$r/opt/retropie/libretrocores/$m"; done
+  for m in vice flycast; do mkdir -p "$r/opt/retropie/emulators/$m"; done
   : >"$r/lib/modules/$k/updates/dkms/hid-xpadneo.ko.xz"
   echo f5ebfba6 >"$r/home/emulationstation/RetroPie-Setup/.git/HEAD"
   case "$arch" in amd64) params="console=tty0 console=ttyS0,115200" ;; *) params="console=ttyAMA0" ;; esac

@@ -22,7 +22,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  SESSION="$ROOT/overlay/usr/local/lib/emulationstation/es-session"
+  SESSION="$ROOT/package/usr/lib/emulationstation/es-session"
   T="$BATS_TEST_TMPDIR"
   export RUN_DIR="$T/run" TMP_DIR="$T/tmp" POLL_SLEEP=0 MAX_ITER=2
   mkdir -p "$RUN_DIR" "$TMP_DIR"

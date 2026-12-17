@@ -15,9 +15,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# App layer, in the chroot: network settings from build.conf.
-#  - installs the shared Wi-Fi helper /usr/local/lib/emulationstation/nmwifi.sh (root:root 0644;
-#    the first boot script uses the same helper for emulationstation.txt),
+# App layer, in the chroot: network settings from build.conf (image-only part, spec
+# 2026-12-17-update-bundle-design.md 4.3). The package (provision/15-network.sh) has already set
+# owner and mode of the Wi-Fi helper /usr/lib/emulationstation/nmwifi.sh and the NetworkManager
+# drop-in. This script uses the same helper:
 #  - WIFI_SSID + WIFI_PASSWORD: writes the NetworkManager connection emulationstation-wifi
 #    (root, mode 0600). Bad values stop the build: the owner wants Wi-Fi, so a silent skip
 #    could leave a headless device that nobody can reach,
@@ -26,13 +27,15 @@
 #    NetworkManager connection emulationstation-hotspot (root, mode 0600). Only the key is stored,
 #    never a pass phrase. "autoconnect" is true for the profile of the chosen mode and false for
 #    the other one. WIFI_MODE=hotspot needs HOTSPOT_PASSWORD. On vm these keys are ignored.
-#    rpi4 also gets dnsmasq-base (NetworkManager starts the binary for the hotspot).
+#    dnsmasq-base (NetworkManager starts the binary for the hotspot) comes with the bundle: it is a
+#    dependency of the rpi4 package.
 #    (spec 2026-12-17-wifi-hotspot-design.md 4.1, 4.5, 4.7),
 #  - rpi4 + WIFI_COUNTRY: sets the Wi-Fi country now (cfg80211.ieee80211_regdom=<CC> in
 #    cmdline.txt; raspi-config cannot be used in the chroot, it would change the build host).
 #  - rpi4, always: Wi-Fi radio on (nmwifi_radio_on: saved wlan rfkill states "0" and
 #    WirelessEnabled=true), because Raspberry Pi OS starts with Wi-Fi blocked
-#    (spec 2026-10-31-rpi-wifi-on-design.md).
+#    (spec 2026-10-31-rpi-wifi-on-design.md). Image build only: on a device the radio state is
+#    device data, an update never changes it (spec 2026-12-17-update-bundle-design.md 4.3).
 # Secrets come from build.env (ruling R18), never from the environment or arguments.
 # Idempotent. Needs CFG_TARGET_KIND (rpi4|vm, set by step 40).
 # Test overrides: PROVISION_ROOT (path prefix), BUILD_ENV (file), PROVISION_LIB (lib dir), CHOWN.
@@ -61,11 +64,9 @@ case "$kind" in
   *) die "CFG_TARGET_KIND must be rpi4 or vm (got '$kind')" ;;
 esac
 
-lib=$R/usr/local/lib/emulationstation/nmwifi.sh
-[ -f "$lib" ] || die "Wi-Fi helper is missing: /usr/local/lib/emulationstation/nmwifi.sh (step 40 copies overlay/)"
-"$CHOWN" root:root "$lib"
-chmod 0644 "$lib"
-# shellcheck source=overlay/usr/local/lib/emulationstation/nmwifi.sh
+lib=$R/usr/lib/emulationstation/nmwifi.sh
+[ -f "$lib" ] || die "Wi-Fi helper is missing: /usr/lib/emulationstation/nmwifi.sh (the package has it)"
+# shellcheck source=package/usr/lib/emulationstation/nmwifi.sh
 . "$lib"
 
 # set_regdom <cmdline.txt> <country> : one cfg80211.ieee80211_regdom=<country> on the kernel line
@@ -145,10 +146,6 @@ if [ "$kind" = rpi4 ]; then
     log "Hotspot connection written for SSID $hs_ssid (autoconnect $hs_auto)"
   fi
   log "Wi-Fi mode: $mode"
-  # dnsmasq-base only: NetworkManager starts the binary itself (no dnsmasq daemon package)
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update </dev/null || die "apt-get update failed"
-  apt-get install -y --no-install-recommends dnsmasq-base </dev/null || die "Could not install dnsmasq-base"
 fi
 
 # --- Wi-Fi country (Raspberry Pi) -----------------------------------------------

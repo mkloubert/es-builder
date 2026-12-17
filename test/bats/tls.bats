@@ -57,7 +57,8 @@ text() { openssl x509 -in "$1" -noout -text; }
 @test "CA is CA:TRUE critical with keyCertSign and has the right name" {
   tls_ensure_ca "$CA"
   t=$(text "$CA/ca.crt")
-  [[ "$t" == *"CN = EmuStation Builder Local CA"* ]]
+  # OpenSSL 3.0 prints "CN = name", newer versions "CN=name"
+  [[ "$t" =~ CN\ ?=\ ?EmuStation\ Builder\ Local\ CA ]]
   [[ "$t" == *"X509v3 Basic Constraints: critical"*"CA:TRUE"* ]]
   [[ "$t" == *"Certificate Sign"* ]]
   [[ "$t" == *"CRL Sign"* ]]

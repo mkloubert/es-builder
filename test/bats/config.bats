@@ -126,59 +126,85 @@ setup() {
   [[ "$output" == *"(found: )"* ]]
 }
 
-# --- Web UI self-update keys (spec 2026-11-02-webui-self-update-design.md 3.1) ---
+# --- Update bundle keys (spec 2026-12-17-update-bundle-design.md) ---
 
-@test "config_load: WEBUI_UPDATE_URL defaults to the upstream repository, the file keys are empty" {
+@test "config_load: UPDATE_URL defaults to the upstream repository, the other update keys are empty" {
   config_load "$FIX/build.conf.simple"
-  [ "$CFG_WEBUI_UPDATE_URL" = https://github.com/mkloubert/es-builder ]
-  [ -z "$CFG_WEBUI_UPDATE_SIGNERS" ]
-  [ -z "$CFG_WEBUI_UPDATE_SSH_KEY" ]
-  [ -z "$CFG_WEBUI_UPDATE_KNOWN_HOSTS" ]
+  [ "$CFG_UPDATE_URL" = https://github.com/mkloubert/es-builder ]
+  [ -z "$CFG_UPDATE_SIGNERS" ]
+  [ -z "$CFG_UPDATE_SIGNING_KEY" ]
+  [ -z "$CFG_BUNDLE_SUFFIX" ]
 }
 
-@test "config_load: an empty WEBUI_UPDATE_URL is allowed (self-update off)" {
+@test "config_load: an empty UPDATE_URL is allowed (online download off)" {
   local f="$BATS_TEST_TMPDIR/c"
-  printf 'WEBUI_UPDATE_URL=\n' >"$f"
+  printf 'UPDATE_URL=\n' >"$f"
   config_load "$f"
-  [ -z "$CFG_WEBUI_UPDATE_URL" ]
+  [ -z "$CFG_UPDATE_URL" ]
 }
 
-# The same rows as TestCheckURL in webui/internal/update/url_test.go.
-@test "config_check_update_url: accepts the good URLs of the Go check" {
+# The same rows go into the Go check of plan 15.
+@test "config_check_update_url: accepts only https://github.com/<owner>/<repo>" {
   local u
-  for u in https://github.com/mkloubert/es-builder https://git.example:8443/a/b.git \
-    ssh://git@host:2222/a/b.git ssh://host/a/b.git git@github.com:a/b.git file:///mnt/repo \
-    /media/usb/es-builder /media/usb/es-builder/; do
+  for u in https://github.com/mkloubert/es-builder https://github.com/a/b https://github.com/A_b.c-1/r.e_p-o; do
     config_check_update_url "$u" || { echo "should pass: $u" >&2; return 1; }
   done
-  local base=https://h/
-  config_check_update_url "$base$(printf 'a%.0s' $(seq 1 $((512 - ${#base}))))"
 }
 
-@test "config_check_update_url: refuses the bad URLs of the Go check" {
+@test "config_check_update_url: refuses everything else" {
   local u
-  local bad=("" http://h/x HTTPS://h/x git://h/x "ext::sh -c x" ext::x -oProxyCommand=x --upload-pack=x
-    https://u:p@h/x https://u@h/x "https://h/x?y" "https://h/x#y" https://h https://h:port/x https://h_x/x
-    ssh://git:pw@host/a "ssh://git@host/a?x" "ssh://git@host/a#x" ssh://-oProxyCommand=x@host/a ssh://host
-    ssh://-oProxyCommand/a ssh://-oX@host/a git@-oX:a https://-h/x /mnt/../etc /mnt/./x /mnt//x /
-    relative/path //h/x file://h/x file:///mnt/../x file:///mnt/%2e%2e/x file://relative file:////x
-    git@h:../x git@h:a/../x git@h: git@h:/abs git@h:-x -u@h:x @h:x git@:x "a b@h:x" "https://h/a b"
-    $'https://h/a\nb' $'https://h/a\tb' $'https://h/a\x7fb' 'https://h/a\b' $'\n' /mnt// https://h:/x
-    "https://github.com/o/repo(1)" "https://h/päth" "https://h/a!b" "https://h/a*b" "https://h/x'y"
-    "https://h/a[b]" "https://h/a%20b" "ssh://us%41er@h/x")
+  local bad=("" http://github.com/a/b https://gitlab.com/a/b https://github.com/a https://github.com/ https://github.com
+    https://github.com/a/b/c https://github.com/a/b/ https://github.com/a/b.git https://github.com//b https://github.com/a/
+    https://GitHub.com/a/b HTTPS://github.com/a/b https://u@github.com/a/b https://github.com:443/a/b
+    "https://github.com/a/b?x=1" "https://github.com/a/b#x" "https://github.com/a/b c" $'https://github.com/a/b\n'
+    "https://github.com/a/b%20" "https://github.com/a/b(1)" "https://github.com/a/b'x" https://github.com/a/..
+    ssh://git@github.com/a/b git@github.com:a/b.git file:///mnt/repo /mnt/repo ext::sh -c x)
   for u in "${bad[@]}"; do
     if config_check_update_url "$u"; then echo "should fail: $u" >&2; return 1; fi
   done
-  local base=https://h/
-  ! config_check_update_url "$base$(printf 'a%.0s' $(seq 1 $((513 - ${#base}))))"
 }
 
-@test "config_load: a bad WEBUI_UPDATE_URL stops with a clear message" {
+@test "config_load: a bad UPDATE_URL stops with a clear message" {
   local f="$BATS_TEST_TMPDIR/c"
-  printf 'WEBUI_UPDATE_URL=ext::sh -c x\n' >"$f"
+  printf 'UPDATE_URL=https://gitlab.com/a/b\n' >"$f"
   run config_load "$f"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"WEBUI_UPDATE_URL is not allowed"* ]]
+  [[ "$output" == *"UPDATE_URL is not allowed"* ]]
+}
+
+@test "config_load: the removed keys WEBUI_UPDATE_URL, _SSH_KEY and _KNOWN_HOSTS warn and are ignored" {
+  local f="$BATS_TEST_TMPDIR/c"
+  printf 'WEBUI_UPDATE_URL=ssh://git@host/a/b.git\nWEBUI_UPDATE_SSH_KEY=update-keys/key\nWEBUI_UPDATE_KNOWN_HOSTS=x\n' >"$f"
+  run config_load "$f"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WEBUI_UPDATE_URL is not used any more"* ]]
+  [[ "$output" == *"WEBUI_UPDATE_SSH_KEY is not used any more"* ]]
+  [[ "$output" == *"WEBUI_UPDATE_KNOWN_HOSTS is not used any more"* ]]
+  config_load "$f" >/dev/null 2>&1
+  [ "$CFG_UPDATE_URL" = https://github.com/mkloubert/es-builder ]
+}
+
+@test "config_load: an empty removed key does not warn" {
+  local f="$BATS_TEST_TMPDIR/c"
+  printf 'WEBUI_UPDATE_URL=\nWEBUI_UPDATE_SSH_KEY=\n' >"$f"
+  run config_load "$f"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"not used any more"* ]]
+}
+
+@test "config_load: BUNDLE_SUFFIX follows the rule" {
+  local f="$BATS_TEST_TMPDIR/c" v
+  for v in test rc1 beta.2 a1.22; do
+    printf 'BUNDLE_SUFFIX=%s\n' "$v" >"$f"
+    config_load "$f"
+    [ "$CFG_BUNDLE_SUFFIX" = "$v" ]
+  done
+  for v in Test -x a.b a.1.2 "a b" .1 a. 1.; do
+    printf 'BUNDLE_SUFFIX=%s\n' "$v" >"$f"
+    run config_load "$f"
+    if [ "$status" -ne 1 ]; then echo "should fail: $v" >&2; return 1; fi
+    [[ "$output" == *"BUNDLE_SUFFIX"* ]]
+  done
 }
 
 # update_repo : a fake repository root with update-keys/ files, for CONFIG_ROOT
@@ -188,7 +214,6 @@ update_repo() {
   mkdir -p "$CONFIG_ROOT/update-keys" "$CONFIG_ROOT/secrets" "$CONFIG_ROOT/out" "$CONFIG_ROOT/dir"
   printf 'x\n' >"$CONFIG_ROOT/update-keys/signers"
   printf 'x\n' >"$CONFIG_ROOT/update-keys/key"
-  printf 'x\n' >"$CONFIG_ROOT/update-keys/known_hosts"
   printf 'x\n' >"$CONFIG_ROOT/secrets/ca.crt"
   printf 'x\n' >"$CONFIG_ROOT/out/f"
   printf 'x\n' >"$BATS_TEST_TMPDIR/outside"
@@ -196,23 +221,60 @@ update_repo() {
   ln -s ../update-keys "$CONFIG_ROOT/dirlink"
 }
 
-@test "config_load: the update files are read and checked (relative to the repository)" {
+@test "config_load: UPDATE_SIGNERS and UPDATE_SIGNING_KEY are read" {
   update_repo
   local f="$BATS_TEST_TMPDIR/c"
-  printf 'WEBUI_UPDATE_SIGNERS=update-keys/signers\nWEBUI_UPDATE_SSH_KEY=update-keys/key\nWEBUI_UPDATE_KNOWN_HOSTS=update-keys/known_hosts\n' >"$f"
+  printf 'UPDATE_SIGNERS=update-keys/signers\nUPDATE_SIGNING_KEY=/abs/key\n' >"$f"
+  run config_load "$f"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
   config_load "$f"
-  [ "$CFG_WEBUI_UPDATE_SIGNERS" = update-keys/signers ]
-  [ "$CFG_WEBUI_UPDATE_SSH_KEY" = update-keys/key ]
-  [ "$CFG_WEBUI_UPDATE_KNOWN_HOSTS" = update-keys/known_hosts ]
+  [ "$CFG_UPDATE_SIGNERS" = update-keys/signers ]
+  [ "$CFG_UPDATE_SIGNING_KEY" = /abs/key ]
 }
 
-@test "config_load: WEBUI_UPDATE_SSH_KEY without WEBUI_UPDATE_KNOWN_HOSTS fails" {
-  update_repo
-  local f="$BATS_TEST_TMPDIR/c"
-  printf 'WEBUI_UPDATE_SSH_KEY=update-keys/key\n' >"$f"
-  run config_load "$f"
+@test "config_check_signing_key: empty ok; absolute, ~ and relative paths ok; missing, folder, unreadable fail" {
+  local k="$BATS_TEST_TMPDIR/key"
+  printf 'k\n' >"$k"
+  config_check_signing_key ""
+  config_check_signing_key "$k"
+  ln -s "$k" "$BATS_TEST_TMPDIR/klink"
+  config_check_signing_key "$BATS_TEST_TMPDIR/klink"
+  HOME="$BATS_TEST_TMPDIR" config_check_signing_key "~/key"
+  [ "$(HOME=/h config_signing_key_path "~/a b")" = "/h/a b" ]
+  [ "$(HOME=/h config_signing_key_path "~x/a")" = "~x/a" ]
+  (cd "$BATS_TEST_TMPDIR" && config_check_signing_key key)
+  run config_check_signing_key "$BATS_TEST_TMPDIR/missing"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"WEBUI_UPDATE_SSH_KEY needs WEBUI_UPDATE_KNOWN_HOSTS"* ]]
+  [[ "$output" == *"UPDATE_SIGNING_KEY is not a readable file"* ]]
+  run config_check_signing_key "$BATS_TEST_TMPDIR"
+  [ "$status" -eq 1 ]
+  if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$k"
+    run config_check_signing_key "$k"
+    [ "$status" -eq 1 ]
+  fi
+}
+
+@test "config_load: UPDATE_SIGNING_KEY is not checked in config_load (host only)" {
+  local f="$BATS_TEST_TMPDIR/c"
+  printf 'UPDATE_SIGNING_KEY=/does/not/exist\n' >"$f"
+  config_load "$f"
+}
+
+@test "config_load: WEBUI_UPDATE_SIGNERS warns and still works (UPDATE_SIGNERS wins when both are set)" {
+  update_repo
+  printf 'y\n' >"$CONFIG_ROOT/update-keys/other"
+  local f="$BATS_TEST_TMPDIR/c"
+  printf 'WEBUI_UPDATE_SIGNERS=update-keys/signers\n' >"$f"
+  run config_load "$f"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WEBUI_UPDATE_SIGNERS is the old name of UPDATE_SIGNERS"* ]]
+  config_load "$f" >/dev/null 2>&1
+  [ "$CFG_UPDATE_SIGNERS" = update-keys/signers ]
+  printf 'WEBUI_UPDATE_SIGNERS=update-keys/signers\nUPDATE_SIGNERS=update-keys/other\n' >"$f"
+  config_load "$f" >/dev/null 2>&1
+  [ "$CFG_UPDATE_SIGNERS" = update-keys/other ]
 }
 
 @test "config_load: update file paths in secrets/ or out/, outside the repo, symlinks, folders and missing files fail" {
@@ -220,12 +282,12 @@ update_repo() {
   local f="$BATS_TEST_TMPDIR/c" p
   for p in secrets/ca.crt out/f "$BATS_TEST_TMPDIR/outside" ../outside update-keys/link dirlink/signers dir \
     update-keys/missing update-keys/../secrets/ca.crt; do
-    printf 'WEBUI_UPDATE_SIGNERS=%s\n' "$p" >"$f"
+    printf 'UPDATE_SIGNERS=%s\n' "$p" >"$f"
     run config_load "$f"
     if [ "$status" -ne 1 ]; then echo "should fail: $p" >&2; return 1; fi
   done
   # an absolute path is refused, also one inside the repository (the container sees /work)
-  printf 'WEBUI_UPDATE_SIGNERS=%s\n' "$CONFIG_ROOT/update-keys/signers" >"$f"
+  printf 'UPDATE_SIGNERS=%s\n' "$CONFIG_ROOT/update-keys/signers" >"$f"
   run config_load "$f"
   [ "$status" -eq 1 ]
   [[ "$output" == *"relative to the repository"* ]]
@@ -248,4 +310,26 @@ update_repo() {
   grep -qx 'HOTSPOT_SSID="Zone"' "$BATS_TEST_TMPDIR/build.env"
   grep -qx 'HOTSPOT_PASSWORD="secret pass"' "$BATS_TEST_TMPDIR/build.env"
   [ "$(stat -c %a "$BATS_TEST_TMPDIR/build.env")" = 600 ]
+}
+
+@test "config_check_signing_key: a key inside the repository is refused, also through a symlink outside" {
+  local repo="$BATS_TEST_TMPDIR/repo" out="$BATS_TEST_TMPDIR/outside"
+  mkdir -p "$repo/update-keys" "$out"
+  printf 'k\n' >"$repo/update-keys/key"
+  printf 'k\n' >"$out/key"
+  ln -s "$repo/update-keys/key" "$out/link-in"
+  ln -s "$repo" "$out/repo-link"
+  CONFIG_REPO_ROOT="$repo" run config_check_signing_key "$repo/update-keys/key"
+  [ "$status" -eq 1 ]
+  [[ $output == *"Keep UPDATE_SIGNING_KEY outside this repository (for example ~/.ssh/emustation-release)."* ]]
+  CONFIG_REPO_ROOT="$repo" run config_check_signing_key "$out/link-in"
+  [ "$status" -eq 1 ]
+  CONFIG_REPO_ROOT="$repo" run config_check_signing_key "$out/repo-link/update-keys/key"
+  [ "$status" -eq 1 ]
+  (cd "$repo" && CONFIG_REPO_ROOT="$repo" run config_check_signing_key update-keys/key && [ "$status" -eq 1 ])
+  CONFIG_REPO_ROOT="$repo" run config_check_signing_key "$out/key"
+  [ "$status" -eq 0 ]
+  # the real repository: a file in it is refused
+  run config_check_signing_key "$ROOT/build.conf.example"
+  [ "$status" -eq 1 ]
 }

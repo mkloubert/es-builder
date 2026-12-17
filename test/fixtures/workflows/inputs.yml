@@ -1,0 +1,12 @@
+name: inputs
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bad
+        run: |
+          echo "ok"
+          echo "${{ inputs.x }}"

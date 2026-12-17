@@ -37,10 +37,10 @@ import (
 	"emulationstation/webui/internal/es"
 	"emulationstation/webui/internal/jobs"
 	"emulationstation/webui/internal/priv"
+	"emulationstation/webui/internal/release"
 	"emulationstation/webui/internal/roms"
 	"emulationstation/webui/internal/sysinfo"
 	"emulationstation/webui/internal/systems"
-	"emulationstation/webui/internal/update"
 	"emulationstation/webui/internal/usb"
 )
 
@@ -62,10 +62,14 @@ type Deps struct {
 	Runner       priv.Runner
 	LogW         io.Writer
 	SysRoot      string
-	MountInfo    string          // mount list to check for a mounted USB stick; "" = /proc/self/mountinfo
-	Update       *update.Updater // nil = self-update is off
-	Checker      *update.Checker // nil = self-update is off
-	Version      string          // running web UI version x.y.z
+	MountInfo    string // mount list to check for a mounted USB stick; "" = /proc/self/mountinfo
+	Version      string // running web UI version x.y.z
+	// UpdateSigners are the signer files of update bundles; nil = the image's files.
+	UpdateSigners []string
+	// UpdateStatus is the update status file; "" = <RunDir>/update.status.
+	UpdateStatus string
+	// Release is the online update check; nil = off.
+	Release *release.Checker
 }
 
 // Server holds the handler state.
@@ -79,10 +83,10 @@ type Server struct {
 	changes  *Changes    // pending rename/delete changes of the ROM library
 	powering atomic.Bool // a reboot/poweroff is pending
 	scan     btScan      // the single background Bluetooth scan
+	updMu    sync.Mutex  // one staging/install step of the update bundle at a time
+	dlBusy   atomic.Bool // an update download runs
 	usbMu    sync.Mutex  // makes "is a USB import running?" and the submit (or the eject) one step
 
-	flashMu sync.Mutex // serializes the read of the install status file
-	updMu   sync.Mutex // makes "is an update running?" and the submit one step
 }
 
 func (s *Server) logf(format string, a ...any) {
@@ -147,10 +151,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.gamesRoutes(mux)
 	s.uploadRoutes(mux)
 	s.usbRoutes(mux)
+	s.updateRoutes(mux)
 	s.biosRoutes(mux)
 	s.controllerRoutes(mux)
 	s.systemRoutes(mux)
-	s.updateRoutes(mux)
 	s.settingsRoutes(mux)
 	s.networkRoutes(mux)
 }

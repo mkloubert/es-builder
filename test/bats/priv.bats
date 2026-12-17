@@ -23,7 +23,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  PRIV="$ROOT/overlay/usr/local/lib/emulationstation/priv"
+  PRIV="$ROOT/package/usr/lib/emulationstation/priv"
   STUBS="$BATS_TEST_TMPDIR/stubs"
   CALLS="$BATS_TEST_TMPDIR/calls"
   mkdir -p "$STUBS"
@@ -172,10 +172,10 @@ STUB
 
 @test "sudoers: visudo accepts the file and the header lines are plain comments" {
   command -v visudo >/dev/null || skip "visudo is missing (runs in the builder container)"
-  run visudo -cf "$ROOT/overlay/etc/sudoers.d/emulationstation"
+  run visudo -cf "$ROOT/package/etc/sudoers.d/emulationstation"
   [ "$status" -eq 0 ]
-  grep -qx 'emulationstation ALL=(root) NOPASSWD: /usr/sbin/reboot, /usr/sbin/poweroff, /usr/local/lib/emulationstation/priv' \
-    "$ROOT/overlay/etc/sudoers.d/emulationstation"
+  grep -qx 'emulationstation ALL=(root) NOPASSWD: /usr/sbin/reboot, /usr/sbin/poweroff, /usr/lib/emulationstation/priv' \
+    "$ROOT/package/etc/sudoers.d/emulationstation"
 }
 
 # --- usb-list, usb-mount, usb-umount ------------------------------------------------------------
@@ -372,17 +372,17 @@ usb_stubs() {
   grep -qx "umount -l $MNT" "$CALLS"
 }
 
-# --- app-30-webui.sh: jq in the app layer --------------------------------------------------------
+# --- app-30-webui.sh: web files in the app layer --------------------------------------------------------
 
 # run_app30 <dpkg-exit> : runs app-30-webui.sh with stubs; apt-get calls go to $CALLS
 run_app30() {
   local r="$BATS_TEST_TMPDIR/root" d="$BATS_TEST_TMPDIR/stubs30"
-  mkdir -p "$d" "$r/usr/local/bin" "$r/etc/emulationstation-web/tls" "$r/etc/systemd/system"
-  printf '#!/bin/bash\nprintf "%%s\\n" bcrypt >/dev/null\nprintf "WEB_USER=u\\nWEB_PASSWORD_HASH=\\$2a\\$10\\$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234\\n" >"${@: 3:1}"\n' >"$r/usr/local/bin/emulationstation-web"
-  chmod +x "$r/usr/local/bin/emulationstation-web"
-  : >"$r/etc/emulationstation-web/tls/server.key"
+  mkdir -p "$d" "$r/usr/bin" "$r/etc/emulationstation-web/tls" "$r/lib/systemd/system"
+  printf '#!/bin/bash\nprintf "%%s\\n" bcrypt >/dev/null\nprintf "WEB_USER=u\\nWEB_PASSWORD_HASH=\\$2a\\$10\\$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234\\n" >"${@: 3:1}"\n' >"$r/usr/bin/emulationstation-web"
+  chmod +x "$r/usr/bin/emulationstation-web"
+  [ -L "$r/etc/emulationstation-web/tls/server.key" ] || : >"$r/etc/emulationstation-web/tls/server.key"
   : >"$r/etc/emulationstation-web/tls/server.crt"
-  : >"$r/etc/systemd/system/emulationstation-web.service"
+  : >"$r/lib/systemd/system/emulationstation-web.service"
   printf 'WEB_USER=u\nWEB_PASSWORD=pw123456\n%s' "${APP30_ENV_EXTRA-}" >"$BATS_TEST_TMPDIR/build.env"
   local c
   printf '#!/bin/bash\nexit 0\n' >"$d/systemctl"
@@ -392,20 +392,36 @@ run_app30() {
   chmod +x "$d"/*
   mkdir -p "$BATS_TEST_TMPDIR/prov"
   PATH="$d:$PATH" PROVISION_ROOT="$r" PROVISION_DIR="$BATS_TEST_TMPDIR/prov" PROVISION_LIB="$ROOT/builder/lib" BUILD_ENV="$BATS_TEST_TMPDIR/build.env" \
-    WEB_BIN=/usr/local/bin/emulationstation-web run bash "$ROOT/provision/common/app-30-webui.sh"
+    WEB_BIN=/usr/bin/emulationstation-web run bash "$ROOT/provision/common/app-30-webui.sh"
 }
 
-@test "app-30-webui.sh: jq is installed when it is missing (apt-get update first)" {
+@test "app-30-webui.sh: no apt-get any more (jq comes with the bundle)" {
   run_app30 1
   [ "$status" -eq 0 ]
-  [ "$(sed -n 1p "$CALLS")" = "apt-get update [DEBIAN_FRONTEND=noninteractive]" ]
-  [ "$(sed -n 2p "$CALLS")" = "apt-get install -y --no-install-recommends jq [DEBIAN_FRONTEND=noninteractive]" ]
+  [ ! -s "$CALLS" ]
 }
 
-@test "app-30-webui.sh: jq is not installed again when it is present" {
+@test "app-30-webui.sh: web.conf, the folder and the TLS files belong to emulationstation (also when the package saw a live system)" {
   run_app30 0
   [ "$status" -eq 0 ]
-  [ ! -s "$CALLS" ]
+  local r="$BATS_TEST_TMPDIR/root" d="$BATS_TEST_TMPDIR/root/etc/emulationstation-web"
+  [ "$(stat -c %a "$d/web.conf")" = 600 ]
+  grep -qx "emulationstation:emulationstation $d/web.conf" "$BATS_TEST_TMPDIR/chown.log"
+  grep -qx "emulationstation:emulationstation $d $d/tls $d/tls/server.key $d/tls/server.crt" "$BATS_TEST_TMPDIR/chown.log"
+  [ "$(stat -c %a "$d")" = 750 ]
+  [ "$(stat -c %a "$d/tls")" = 750 ]
+  [ "$(stat -c %a "$d/tls/server.key")" = 600 ]
+  [ "$(stat -c %a "$d/tls/server.crt")" = 644 ]
+}
+
+@test "app-30-webui.sh: a symlink in place of a TLS file stops the script" {
+  local r="$BATS_TEST_TMPDIR/root"
+  mkdir -p "$r/etc/emulationstation-web/tls"
+  : >"$BATS_TEST_TMPDIR/other"
+  ln -s "$BATS_TEST_TMPDIR/other" "$r/etc/emulationstation-web/tls/server.key"
+  run_app30 0
+  [ "$status" -ne 0 ]
+  [[ $output == *"must not be a symlink"* ]]
 }
 
 @test "app-30-webui.sh: custom web UI files go to the home folder (owner, modes, UI_DIR)" {
@@ -442,68 +458,57 @@ run_app30() {
   [ -z "$(ls -A "$ui")" ]
 }
 
-# --- app-30-webui.sh: self-update keys and files (spec 2026-11-02-webui-self-update-design.md 3.2) ---
+# --- app-30-webui.sh: online update source, signer keys and files (spec 2026-12-17-update-bundle-design.md) ---
 
-@test "app-30-webui.sh: without update files web.conf has the four keys and no file is made" {
+@test "app-30-webui.sh: without a signers file web.conf has UPDATE_URL and an empty signers key, no file is made" {
   local r="$BATS_TEST_TMPDIR/root" c
   run_app30 0
   [ "$status" -eq 0 ]
   c="$r/etc/emulationstation-web/web.conf"
   grep -qx 'UPDATE_URL=https://github.com/mkloubert/es-builder' "$c"
-  grep -qx 'UPDATE_SIGNERS_FILE=' "$c"
-  grep -qx 'UPDATE_SSH_KEY_FILE=' "$c"
-  grep -qx 'UPDATE_KNOWN_HOSTS_FILE=' "$c"
-  [ ! -e "$r/etc/emulationstation-web/update-signers" ]
+  run ! grep -q 'UPDATE_SIGNERS_FILE' "$c"
+  run ! grep -E 'UPDATE_(SSH_KEY|KNOWN_HOSTS)_FILE' "$c"
+  [ ! -e "$r/etc/emulationstation-system/signers/device" ]
   [ ! -e "$r/home/emulationstation/.ssh" ]
 }
 
-@test "app-30-webui.sh: WEBUI_UPDATE_URL from build.env goes to web.conf; empty means off" {
+@test "app-30-webui.sh: UPDATE_URL from build.env goes to web.conf; empty means off" {
   local r="$BATS_TEST_TMPDIR/root"
-  APP30_ENV_EXTRA=$'WEBUI_UPDATE_URL=ssh://git@host/a/b.git\n' run_app30 0
+  APP30_ENV_EXTRA=$'UPDATE_URL=https://github.com/a/b\n' run_app30 0
   [ "$status" -eq 0 ]
-  grep -qx 'UPDATE_URL=ssh://git@host/a/b.git' "$r/etc/emulationstation-web/web.conf"
-  APP30_ENV_EXTRA=$'WEBUI_UPDATE_URL=\n' run_app30 0
+  grep -qx 'UPDATE_URL=https://github.com/a/b' "$r/etc/emulationstation-web/web.conf"
+  APP30_ENV_EXTRA=$'UPDATE_URL=\n' run_app30 0
   [ "$status" -eq 0 ]
   grep -qx 'UPDATE_URL=' "$r/etc/emulationstation-web/web.conf"
 }
 
-@test "app-30-webui.sh: update files are installed with owner and modes, other files in .ssh stay" {
-  local r="$BATS_TEST_TMPDIR/root" u="$BATS_TEST_TMPDIR/prov/update-files" ssh c
-  ssh="$r/home/emulationstation/.ssh"
-  mkdir -p "$u" "$ssh"
-  printf 'signers\n' >"$u/signers"
-  printf 'key\n' >"$u/ssh-key"
-  printf 'hosts\n' >"$u/known_hosts"
-  printf 'mine\n' >"$ssh/authorized_keys"
-  chmod 0644 "$ssh"
-  run_app30 0
-  [ "$status" -eq 0 ]
-  c="$r/etc/emulationstation-web/web.conf"
-  grep -qx 'UPDATE_SIGNERS_FILE=/etc/emulationstation-web/update-signers' "$c"
-  grep -qx 'UPDATE_SSH_KEY_FILE=/home/emulationstation/.ssh/webui-update' "$c"
-  grep -qx 'UPDATE_KNOWN_HOSTS_FILE=/home/emulationstation/.ssh/webui-update-known_hosts' "$c"
-  [ "$(stat -c %a "$r/etc/emulationstation-web/update-signers")" = 644 ]
-  [ "$(cat "$r/etc/emulationstation-web/update-signers")" = signers ]
-  [ "$(stat -c %a "$ssh/webui-update")" = 600 ]
-  [ "$(stat -c %a "$ssh/webui-update-known_hosts")" = 600 ]
-  [ "$(stat -c %a "$ssh")" = 700 ]
-  [ "$(cat "$ssh/authorized_keys")" = mine ]
-  grep -qx "root:root $r/etc/emulationstation-web/update-signers" "$BATS_TEST_TMPDIR/chown.log"
-  grep -qx "emulationstation:emulationstation $ssh" "$BATS_TEST_TMPDIR/chown.log"
-  grep -qx "emulationstation:emulationstation $ssh/webui-update" "$BATS_TEST_TMPDIR/chown.log"
-  grep -qx "emulationstation:emulationstation $ssh/webui-update-known_hosts" "$BATS_TEST_TMPDIR/chown.log"
-  run ! grep -q "authorized_keys" "$BATS_TEST_TMPDIR/chown.log"
-}
-
-@test "app-30-webui.sh: only the signers file set -> only that file is installed" {
-  local r="$BATS_TEST_TMPDIR/root" u="$BATS_TEST_TMPDIR/prov/update-files"
+@test "app-30-webui.sh: the signers file goes to signers/device (root 0644, folder 0755); web.conf has no signers key" {
+  local r="$BATS_TEST_TMPDIR/root" u="$BATS_TEST_TMPDIR/prov/update-files" c
   mkdir -p "$u"
   printf 'signers\n' >"$u/signers"
   run_app30 0
   [ "$status" -eq 0 ]
-  [ -f "$r/etc/emulationstation-web/update-signers" ]
+  c="$r/etc/emulationstation-web/web.conf"
+  run ! grep -q 'UPDATE_SIGNERS_FILE' "$c"
+  [ "$(stat -c %a "$r/etc/emulationstation-system/signers/device")" = 644 ]
+  [ "$(stat -c %a "$r/etc/emulationstation-system/signers")" = 755 ]
+  [ "$(cat "$r/etc/emulationstation-system/signers/device")" = signers ]
+  grep -qx "root:root $r/etc/emulationstation-system/signers/device" "$BATS_TEST_TMPDIR/chown.log"
+  grep -qx "root:root $r/etc/emulationstation-system/signers" "$BATS_TEST_TMPDIR/chown.log"
+  # no SSH key and no old signers path any more
+  [ ! -e "$r/etc/emulationstation-web/update-signers" ]
   [ ! -e "$r/home/emulationstation/.ssh" ]
-  grep -qx 'UPDATE_SSH_KEY_FILE=' "$r/etc/emulationstation-web/web.conf"
+}
+
+@test "app-30-webui.sh: a stale SSH key file in the staging folder is not installed" {
+  local r="$BATS_TEST_TMPDIR/root" u="$BATS_TEST_TMPDIR/prov/update-files"
+  mkdir -p "$u"
+  printf 'key\n' >"$u/ssh-key"
+  printf 'hosts\n' >"$u/known_hosts"
+  run_app30 0
+  [ "$status" -eq 0 ]
+  [ ! -e "$r/home/emulationstation/.ssh" ]
+  [ ! -e "$r/etc/emulationstation-system/signers/device" ]
 }
 
 @test "priv usb-mount: an existing plain directory is not created or changed again" {
@@ -799,254 +804,16 @@ pol() { cat "$SYSR/sys/devices/system/cpu/cpufreq/policy$1/scaling_max_freq"; }
   [ ! -s "$CALLS" ]
 }
 
-# --- webui-install (self-update, spec 2026-11-02 section 3.5) ---
-
-# wi_setup : sandbox folders, a good fake ELF for the host arch, stubs for the unit calls
-wi_setup() {
-  export PRIV_TEST_UPDATE="$BATS_TEST_TMPDIR/upd"
-  export PRIV_TEST_INSTALL="$BATS_TEST_TMPDIR/inst"
-  export PRIV_TEST_USER
-  PRIV_TEST_USER=$(id -un)
-  mkdir -p "$PRIV_TEST_UPDATE"
-  SRC="$PRIV_TEST_UPDATE/emulationstation-web"
-  stub uname 'echo x86_64'
-  stub systemd-run
-  stub systemctl 'exit 3'
-  wi_elf "$SRC" '\x3e\x00'
-}
-
-# wi_elf <file> <machine-escape> : writes a fake 64-bit little endian ELF header plus padding
-wi_elf() {
-  printf '\x7f\x45\x4c\x46\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00%b\x01\x00\x00\x00pad' "$2" >"$1"
-}
-
-@test "priv: webui-install starts the unit and keeps a copy" {
-  need_nonroot
-  wi_setup
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 0 ]
-  grep -qxF 'systemd-run --unit=emulationstation-webui-install --collect --no-block /usr/local/lib/emulationstation/webui-install 1.2.3' "$CALLS"
-  [ -f "$PRIV_TEST_INSTALL/new" ]
-  [ ! -e "$PRIV_TEST_INSTALL/new.tmp" ]
-  cmp "$SRC" "$PRIV_TEST_INSTALL/new"
-}
-
-@test "priv: webui-install accepts an aarch64 ELF on aarch64" {
-  need_nonroot
-  wi_setup
-  stub uname 'echo aarch64'
-  wi_elf "$SRC" '\xb7\x00'
-  run "$PRIV" webui-install 0.0.1
-  [ "$status" -eq 0 ]
-}
-
-@test "priv: webui-install rejects bad versions, no unit call" {
-  need_nonroot
-  wi_setup
-  local bad
-  for bad in 1.2 01.2.3 '1.2.3;x' '' 1.2.3.4 1.2.-3 1234567.0.0 ' 1.2.3' $'1.2.3\n' v1.2.3; do
-    run "$PRIV" webui-install "$bad"
-    [ "$status" -eq 2 ] || { echo "accepted: [$bad]"; return 1; }
-  done
-  run "$PRIV" webui-install
-  [ "$status" -eq 2 ]
-  run "$PRIV" webui-install 1.2.3 extra
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-}
-
-@test "priv: webui-install refuses a missing source" {
-  need_nonroot
-  wi_setup
-  rm "$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-}
-
-@test "priv: webui-install refuses a symlink to a fake shadow file" {
-  need_nonroot
-  wi_setup
-  printf 'root:x:0:0\n' >"$BATS_TEST_TMPDIR/shadow"
-  rm "$SRC"
-  ln -s "$BATS_TEST_TMPDIR/shadow" "$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-  [ ! -e "$PRIV_TEST_INSTALL/new.tmp" ]
-}
-
-@test "priv: webui-install refuses a hardlink count of 2" {
-  need_nonroot
-  wi_setup
-  ln "$SRC" "$BATS_TEST_TMPDIR/other"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-}
-
-@test "priv: webui-install refuses a wrong owner" {
-  need_nonroot
-  wi_setup
-  export PRIV_TEST_USER=nobody-else-here
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-}
-
-@test "priv: webui-install refuses a directory as source" {
-  need_nonroot
-  wi_setup
-  rm "$SRC"
-  mkdir "$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-}
-
-@test "priv: webui-install refuses a file over 100 MB" {
-  need_nonroot
-  wi_setup
-  truncate -s 104857601 "$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-}
-
-@test "priv: webui-install accepts a file of exactly 100 MB" {
-  need_nonroot
-  wi_setup
-  truncate -s 104857600 "$SRC"
-  wi_elf "$BATS_TEST_TMPDIR/head" '\x3e\x00'
-  dd if="$BATS_TEST_TMPDIR/head" of="$SRC" conv=notrunc status=none
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 0 ]
-}
-
-@test "priv: webui-install refuses text, short files and the wrong arch" {
-  need_nonroot
-  wi_setup
-  printf 'ASCII text, not a program\n' >"$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  : >"$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  wi_elf "$SRC" '\xb7\x00'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  wi_elf "$SRC" '\x28\x00'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  # 32-bit class and big endian
-  printf '\x7f\x45\x4c\x46\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00pad' >"$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  printf '\x7f\x45\x4c\x46\x02\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00pad' >"$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-  [ ! -e "$PRIV_TEST_INSTALL/new.tmp" ]
-}
-
-@test "priv: webui-install refuses an unknown architecture" {
-  need_nonroot
-  wi_setup
-  stub uname 'echo riscv64'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-}
-
-@test "priv: webui-install exits 1 when the unit is busy, nothing is copied" {
-  need_nonroot
-  wi_setup
-  stub systemctl 'exit 0'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 1 ]
-  run -1 grep -q systemd-run "$CALLS"
-  grep -qx 'systemctl is-active --quiet emulationstation-webui-install' "$CALLS"
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-}
-
-@test "priv: webui-install exits 1 when systemd-run fails" {
-  need_nonroot
-  wi_setup
-  stub systemd-run 'exit 1'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 1 ]
-}
-
-@test "priv: webui-install replaces an old copy" {
-  need_nonroot
-  wi_setup
-  mkdir -p "$PRIV_TEST_INSTALL"
-  printf 'old' >"$PRIV_TEST_INSTALL/new"
-  printf 'old' >"$PRIV_TEST_INSTALL/new.tmp"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 0 ]
-  cmp "$SRC" "$PRIV_TEST_INSTALL/new"
-}
-
-@test "priv: usage lists webui-install" {
-  run "$PRIV"
-  [[ "$output" == *"webui-install <version>"* ]]
-}
-
-@test "priv: webui-install stops a copy over 100 MB that passed the stat check" {
-  need_nonroot
-  wi_setup
-  truncate -s 110000000 "$SRC"
-  wi_elf "$BATS_TEST_TMPDIR/head" '\x3e\x00'
-  dd if="$BATS_TEST_TMPDIR/head" of="$SRC" conv=notrunc status=none
-  stub stat 'echo "$(id -un) 1 100 regular file"'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  run -1 grep -q systemd-run "$CALLS"
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-  [ ! -e "$PRIV_TEST_INSTALL/new.tmp" ]
-}
-
-@test "priv: webui-install does not hang on a FIFO that passed the stat check" {
-  need_nonroot
-  wi_setup
-  stub stat 'echo "$(id -un) 1 100 regular file"'
-  stub timeout 'shift; exec /usr/bin/timeout 2 "$@"'
-  rm "$SRC"
-  mkfifo "$SRC"
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-  [ ! -e "$PRIV_TEST_INSTALL/new.tmp" ]
-}
-
-@test "priv: webui-install refuses a copy that is a symlink, the victim mode stays" {
-  need_nonroot
-  wi_setup
-  printf 'victim' >"$BATS_TEST_TMPDIR/victim"
-  chmod 0600 "$BATS_TEST_TMPDIR/victim"
-  # cp makes new.tmp a symlink, as if the source was swapped after the stat check
-  stub cp 'ln -s "$BATS_TEST_TMPDIR/victim" "${@: -1}"'
-  run "$PRIV" webui-install 1.2.3
-  [ "$status" -eq 2 ]
-  [ "$(stat -c %a "$BATS_TEST_TMPDIR/victim")" = 600 ]
-  [ ! -e "$PRIV_TEST_INSTALL/new" ]
-  [ ! -L "$PRIV_TEST_INSTALL/new.tmp" ]
-  run -1 grep -q systemd-run "$CALLS"
-}
-
 # --- wifi-show / wifi-set (spec 2026-12-17-wifi-hotspot-design.md 4.9) ---
 
 # wf_setup : fake root for the keyfiles, a fake wlan0, nmwifi.sh from the repo, the shared cases
 wf_setup() {
-  export PRIV_TEST_NMWIFI="$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  export PRIV_TEST_NMWIFI="$ROOT/package/usr/lib/emulationstation/nmwifi.sh"
   export PRIV_TEST_ROOT="$BATS_TEST_TMPDIR/root"
   export PRIV_TEST_SYS_NET="$BATS_TEST_TMPDIR/sysnet"
   mkdir -p "$PRIV_TEST_ROOT" "$PRIV_TEST_SYS_NET/wlan0/wireless"
   WS_ROOT=$PRIV_TEST_ROOT
-  # shellcheck source=overlay/usr/local/lib/emulationstation/nmwifi.sh
+  # shellcheck source=package/usr/lib/emulationstation/nmwifi.sh
   . "$PRIV_TEST_NMWIFI"
   # shellcheck source=test/lib/wifi-set-cases.sh
   . "$ROOT/test/lib/wifi-set-cases.sh"
@@ -1110,7 +877,7 @@ wf_setup() {
   ws_good >"$BATS_TEST_TMPDIR/in"
   run "$PRIV" wifi-set <"$BATS_TEST_TMPDIR/in"
   [ "$status" -eq 0 ]
-  [ "$(cat "$CALLS")" = 'systemd-run --wait --pipe --collect --quiet -- /usr/local/lib/emulationstation/wifi-apply write' ]
+  [ "$(cat "$CALLS")" = 'systemd-run --wait --pipe --collect --quiet -- /usr/lib/emulationstation/wifi-apply write' ]
   cmp "$STDIN_COPY" "$BATS_TEST_TMPDIR/in"
   # priv writes nothing itself
   [ ! -e "$(ws_hotspot_file)" ]
@@ -1165,5 +932,324 @@ wf_setup() {
 }
 
 @test "priv: nmwifi.sh path override is ignored for root (fixed path in the script)" {
-  grep -qx 'NMWIFI_LIB=/usr/local/lib/emulationstation/nmwifi.sh' "$PRIV"
+  grep -qx 'NMWIFI_LIB=/usr/lib/emulationstation/nmwifi.sh' "$PRIV"
+}
+
+# --- update-install (spec 2026-12-17-update-bundle-design.md 4.6 step 3) ---
+
+# shellcheck source=test/lib/esu-fixtures.sh
+. "$BATS_TEST_DIRNAME/../lib/esu-fixtures.sh"
+
+UP_UNIT_LINE='systemd-run --unit=emulationstation-update --collect --no-block --property=Type=oneshot /usr/lib/emulationstation/update-install'
+
+# up_setup : sandbox folders (staging, root folder, signers), a test key in the release signers
+# file, and stubs: dpkg-query (installed version INST_VERSION, target INST_TARGET), systemctl
+# (LoadState UNIT_LOAD) and systemd-run
+up_setup() {
+  need_nonroot
+  T="$BATS_TEST_TMPDIR"
+  DEBS="$T/debs"
+  mkdir -p "$DEBS"
+  export PRIV_TEST_UPDATE="$T/web-update"
+  export PRIV_TEST_SYSTEM_UPDATE="$T/system/update"
+  export PRIV_TEST_SIGNERS="$T/signers.d"
+  export PRIV_TEST_ESU="$ROOT/package/usr/lib/emulationstation/esu.sh"
+  mkdir -p "$PRIV_TEST_UPDATE" "$T/system" "$PRIV_TEST_SIGNERS"
+  STAGED="$PRIV_TEST_UPDATE/incoming.esu"
+  SYSUP="$PRIV_TEST_SYSTEM_UPDATE"
+  keys
+  cp "$T/signers" "$PRIV_TEST_SIGNERS/release"
+  stub dpkg-query 'printf "%s\t%s\n" "${INST_VERSION-1.1.0}" "${INST_TARGET-rpi4}"'
+  stub systemctl 'printf "%s\n" "${UNIT_LOAD:-not-found}"'
+  stub systemd-run
+}
+
+# signed_esu <out> : a good bundle (version BUNDLE_VERSION, default 1.2.0), signed with the test key
+signed_esu() {
+  good_esu "$T/unsigned.esu"
+  sign "$T/good"
+  tar_bundle "$T/good" "$1"
+}
+
+# no_unit : no systemd-run call was made
+no_unit() {
+  if grep -q '^systemd-run' "$CALLS"; then
+    echo "systemd-run was called"
+    return 1
+  fi
+}
+
+# up_refused : the last run exited 2, no unit was started, and no copy is left
+# shellcheck disable=SC2031  # bats sets status and output
+up_refused() {
+  [ "$status" -eq 2 ] || { echo "status $status: $output"; return 1; }
+  no_unit
+  [ ! -e "$SYSUP/new.esu" ]
+  [ ! -e "$SYSUP/new.d" ]
+}
+
+@test "priv: update-install copies, checks and starts the unit" {
+  up_setup
+  signed_esu "$STAGED"
+  run "$PRIV" update-install
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qxF "$UP_UNIT_LINE" "$CALLS"
+  cmp "$STAGED" "$SYSUP/new.esu"
+  [ "$(stat -c %a "$SYSUP")" = 700 ]
+  [ "$(stat -c %a "$SYSUP/new.esu")" = 600 ]
+  [ "$(stat -c %a "$SYSUP/new.d")" = 700 ]
+  [ -f "$SYSUP/new.d/manifest" ] && [ -f "$SYSUP/new.d/debs/emulationstation-system.deb" ]
+  # no temp file is left
+  [ "$(find "$SYSUP" -maxdepth 1 -name '.*' ! -name . ! -name .lock | wc -l)" -eq 0 ]
+  # the unit runs on the host, without a namespace or a root folder
+  if grep -E '^systemd-run.*(RootDirectory|PrivateMounts|PrivateTmp|ProtectSystem)' "$CALLS"; then false; fi
+}
+
+@test "priv: update-install replaces an old unpack folder" {
+  up_setup
+  signed_esu "$STAGED"
+  mkdir -p "$SYSUP/new.d/debs"
+  printf 'old\n' >"$SYSUP/new.d/debs/old.deb"
+  run "$PRIV" update-install
+  [ "$status" -eq 0 ]
+  [ ! -e "$SYSUP/new.d/debs/old.deb" ]
+}
+
+@test "priv: update-install takes no argument" {
+  up_setup
+  signed_esu "$STAGED"
+  run "$PRIV" update-install /etc/shadow
+  up_refused
+  [ ! -s "$CALLS" ]
+}
+
+@test "priv: update-install refuses a symlink, a FIFO, a folder and a missing file" {
+  up_setup
+  signed_esu "$T/real.esu"
+  ln -s "$T/real.esu" "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+  rm -f "$STAGED"
+  mkfifo "$STAGED"
+  run timeout 20 "$PRIV" update-install
+  up_refused
+  rm -f "$STAGED"
+  mkdir "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+  rmdir "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+}
+
+@test "priv: update-install refuses a staging folder that is a symlink" {
+  up_setup
+  mkdir -p "$T/elsewhere"
+  signed_esu "$T/elsewhere/incoming.esu"
+  rmdir "$PRIV_TEST_UPDATE"
+  ln -s "$T/elsewhere" "$PRIV_TEST_UPDATE"
+  run "$PRIV" update-install
+  up_refused
+  [ -z "$(find "$SYSUP" -name '.new.esu.*')" ]
+}
+
+@test "priv: update-install removes a temp copy left by a killed run" {
+  up_setup
+  signed_esu "$STAGED"
+  mkdir -m 0700 "$SYSUP"
+  printf 'old\n' >"$SYSUP/.new.esu.abc123"
+  run "$PRIV" update-install
+  [ "$status" -eq 0 ]
+  [ ! -e "$SYSUP/.new.esu.abc123" ]
+  [ -z "$(find "$SYSUP" -name '.new.esu.*')" ]
+}
+
+@test "priv: update-install refuses a bad file with a short reason, not the usage line" {
+  up_setup
+  ln -s /etc/hostname "$STAGED"
+  run --separate-stderr "$PRIV" update-install
+  up_refused
+  [[ "$stderr" == *"not a plain file"* ]]
+  [[ "$stderr" != *Usage* ]]
+}
+
+@test "priv: update-install refuses a file bigger than 300 MB" {
+  up_setup
+  truncate -s 314572801 "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+}
+
+@test "priv: update-install refuses an unsigned bundle, a bad signature and an unknown key" {
+  up_setup
+  good_esu "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+  # a signature over another manifest
+  sign "$T/good"
+  cp "$T/good/manifest.sig" "$T/old.sig"
+  sed -i 's/^CREATED=.*/CREATED=2026-12-18T10:00:00Z/' "$T/good/manifest"
+  cp "$T/old.sig" "$T/good/manifest.sig"
+  tar_bundle "$T/good" "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+  # a key that is not in the signers files
+  ssh-keygen -q -t ed25519 -N '' -C other -f "$T/key2"
+  rm -f "$T/good/manifest.sig"
+  sign "$T/good" emustation-update "$T/key2"
+  tar_bundle "$T/good" "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+}
+
+@test "priv: update-install accepts a key from the device signers file" {
+  up_setup
+  : >"$PRIV_TEST_SIGNERS/release"
+  cp "$T/signers" "$PRIV_TEST_SIGNERS/device"
+  signed_esu "$STAGED"
+  run "$PRIV" update-install
+  [ "$status" -eq 0 ]
+  grep -qxF "$UP_UNIT_LINE" "$CALLS"
+}
+
+@test "priv: update-install without signer keys says that updates are off" {
+  up_setup
+  printf '# no keys\n' >"$PRIV_TEST_SIGNERS/release"
+  signed_esu "$STAGED"
+  run --separate-stderr "$PRIV" update-install
+  up_refused
+  [[ "$stderr" == *"Updates are off. This image has no update key."* ]]
+}
+
+@test "priv: update-install refuses another target, the same and an older version" {
+  up_setup
+  signed_esu "$STAGED"
+  INST_TARGET=vm-amd64 run "$PRIV" update-install
+  up_refused
+  INST_VERSION=1.2.0 run "$PRIV" update-install
+  up_refused
+  INST_VERSION=1.3.0 run "$PRIV" update-install
+  up_refused
+}
+
+@test "priv: update-install refuses a package that is not needed" {
+  up_setup
+  mkdeb emulationstation-system 1.2.0 'libfoo (>= 1)'
+  mkdeb libfoo 1.0
+  mkdeb evil 1.0
+  mkdir_bundle "$T/evil" emulationstation-system libfoo evil
+  sign "$T/evil"
+  tar_bundle "$T/evil" "$STAGED"
+  run "$PRIV" update-install
+  up_refused
+}
+
+@test "priv: update-install refuses a bundle with a link member" {
+  up_setup
+  mkdir -p "$T/l/debs"
+  printf 'FORMAT=1\n' >"$T/l/manifest"
+  ln -s /etc/shadow "$T/l/debs/a.deb"
+  (cd "$T/l" && tar -cf "$STAGED" manifest debs/a.deb)
+  run "$PRIV" update-install
+  up_refused
+}
+
+@test "priv: update-install exits 3 when the installed package cannot be read" {
+  up_setup
+  signed_esu "$STAGED"
+  stub dpkg-query 'exit 1'
+  run "$PRIV" update-install
+  [ "$status" -eq 3 ]
+  no_unit
+  INST_TARGET='' run "$PRIV" update-install
+  [ "$status" -eq 3 ]
+  INST_TARGET='rpi4;id' run "$PRIV" update-install
+  [ "$status" -eq 3 ]
+  no_unit
+}
+
+# Review focus 1: the web user swaps the staged file after the copy. The timeout stub runs the
+# copy and then swaps the file; the verdict must be about the copy.
+@test "priv: update-install checks its own copy (good copy, bad file swapped in later)" {
+  up_setup
+  signed_esu "$T/good.esu"
+  cp "$T/good.esu" "$STAGED"
+  printf 'bad\n' >"$T/bad.esu"
+  stub timeout '/usr/bin/timeout "$@"; rc=$?; cp "$SWAP" "$SWAP_TO"; exit "$rc"'
+  SWAP="$T/bad.esu" SWAP_TO="$STAGED" run "$PRIV" update-install
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  cmp "$STAGED" "$T/bad.esu"
+  cmp "$T/good.esu" "$SYSUP/new.esu"
+  grep -qxF "$UP_UNIT_LINE" "$CALLS"
+}
+
+@test "priv: update-install checks its own copy (bad copy, good file swapped in later)" {
+  up_setup
+  good_esu "$STAGED"
+  signed_esu "$T/good.esu"
+  stub timeout '/usr/bin/timeout "$@"; rc=$?; cp "$SWAP" "$SWAP_TO"; exit "$rc"'
+  SWAP="$T/good.esu" SWAP_TO="$STAGED" run "$PRIV" update-install
+  up_refused
+  cmp "$STAGED" "$T/good.esu"
+}
+
+@test "priv: update-install is busy while the unit exists" {
+  up_setup
+  signed_esu "$STAGED"
+  mkdir -p "$SYSUP/new.d"
+  printf 'running\n' >"$SYSUP/new.d/marker"
+  UNIT_LOAD=loaded run "$PRIV" update-install
+  [ "$status" -eq 1 ]
+  no_unit
+  # the files of the running install are not touched
+  [ -f "$SYSUP/new.d/marker" ]
+}
+
+@test "priv: update-install exits 1 when the unit cannot start" {
+  up_setup
+  signed_esu "$STAGED"
+  stub systemd-run 'exit 1'
+  run "$PRIV" update-install
+  [ "$status" -eq 1 ]
+  grep -qxF "$UP_UNIT_LINE" "$CALLS"
+}
+
+@test "priv: update-install exits 3 when the unit state cannot be read" {
+  up_setup
+  signed_esu "$STAGED"
+  stub systemctl 'exit 1'
+  run "$PRIV" update-install
+  [ "$status" -eq 3 ]
+  no_unit
+}
+
+@test "priv: update-install refuses a root folder that is a symlink or a file" {
+  up_setup
+  signed_esu "$STAGED"
+  mkdir -p "$T/other"
+  ln -s "$T/other" "$SYSUP"
+  run "$PRIV" update-install
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$T/other")" ]
+  rm -f "$SYSUP"
+  : >"$SYSUP"
+  run "$PRIV" update-install
+  [ "$status" -eq 1 ]
+  no_unit
+}
+
+@test "priv: update-install fixes the mode of an existing root folder" {
+  up_setup
+  signed_esu "$STAGED"
+  mkdir -m 0755 "$SYSUP"
+  run "$PRIV" update-install
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$SYSUP")" = 700 ]
+}
+
+@test "priv: update-install uses fixed root paths (test overrides only when not root)" {
+  grep -qx 'UP_ESU_LIB=/usr/lib/emulationstation/esu.sh' "$PRIV"
+  grep -qx 'UP_DIR=/var/lib/emulationstation-system/update' "$PRIV"
+  grep -qx 'UP_SIGNERS=/etc/emulationstation-system/signers' "$PRIV"
+  grep -qx 'UP_STAGED=/var/lib/emulationstation-web/update/incoming.esu' "$PRIV"
 }

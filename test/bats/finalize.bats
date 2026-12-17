@@ -136,7 +136,7 @@ need_real_tools() {
   [[ "$output" == *"  a.img.xz  6 bytes"*"sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"* ]]
 }
 
-@test "finalize_report_section: web UI version and self-update URL, or off" {
+@test "finalize_report_section: package version (with suffix), web UI version and the online update source, or off" {
   load_step
   local repo="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$repo"
@@ -145,12 +145,12 @@ need_real_tools() {
   git -C "$repo" tag webui-v0.1.2
   ROOT="$repo"
   : >"$BATS_TEST_TMPDIR/r.txt"
-  CFG_WEBUI_UPDATE_URL=https://github.com/mkloubert/es-builder
+  CFG_UPDATE_URL=https://github.com/mkloubert/es-builder CFG_BUNDLE_SUFFIX=owner.1
   run finalize_report_section rpi4 20261028 abc "$BATS_TEST_TMPDIR/r.txt"
-  [[ "$output" == *"web UI version: 0.1.2, self-update: https://github.com/mkloubert/es-builder"* ]]
-  CFG_WEBUI_UPDATE_URL=""
+  [[ "$output" == *"package: emulationstation-system 0.1.2+owner.1, web UI: 0.1.2, online update source: https://github.com/mkloubert/es-builder"* ]]
+  CFG_UPDATE_URL="" CFG_BUNDLE_SUFFIX=""
   run finalize_report_section rpi4 20261028 abc "$BATS_TEST_TMPDIR/r.txt"
-  [[ "$output" == *"web UI version: 0.1.2, self-update: off"* ]]
+  [[ "$output" == *"package: emulationstation-system 0.1.2, web UI: 0.1.2, online update source: off"* ]]
 }
 
 @test "finalize_report_section: VM targets say the qcow2 virtual size and to enlarge the raw" {
@@ -202,14 +202,14 @@ need_real_tools() {
 @test "finalize_image_report: lines of the image file go into a block; nothing without the file" {
   load_step
   local r="$BATS_TEST_TMPDIR/img"
-  mkdir -p "$r/usr/local/lib/emulationstation"
+  mkdir -p "$r/var/lib/emulationstation-system"
   run finalize_image_report "$r" rpi4
   [ -z "$output" ]
-  : >"$r/usr/local/lib/emulationstation/build-report.txt"
+  : >"$r/var/lib/emulationstation-system/build-report.txt"
   run finalize_image_report "$r" rpi4
   [ -z "$output" ]
   printf 'usb ntfs3 missing for kernel 6.12.0\nusb exfat missing for kernel 6.12.0\n' \
-    >"$r/usr/local/lib/emulationstation/build-report.txt"
+    >"$r/var/lib/emulationstation-system/build-report.txt"
   run finalize_image_report "$r" rpi4
   [[ "${lines[0]}" == "Notes from the image build (rpi4):" ]]
   [[ "$output" == *$'\nusb ntfs3 missing for kernel 6.12.0\n'* ]]
@@ -634,9 +634,9 @@ check_shrunk() {
   run shell_scripts
   [ "$status" -eq 0 ]
   [[ "$output" == *"./build.sh"* ]]
-  [[ "$output" == *"./overlay/usr/local/lib/emulationstation/priv"* ]]
-  [[ "$output" == *"./overlay/usr/local/lib/emulationstation/es-session"* ]]
-  [[ "$output" == *"./overlay/usr/local/lib/emulationstation/firstboot"* ]]
+  [[ "$output" == *"./package/usr/lib/emulationstation/priv"* ]]
+  [[ "$output" == *"./package/usr/lib/emulationstation/es-session"* ]]
+  [[ "$output" == *"./package/usr/lib/emulationstation/firstboot"* ]]
   [[ "$output" != *".bats"* ]]
   [[ "$output" != *"sudoers"* ]]
 }

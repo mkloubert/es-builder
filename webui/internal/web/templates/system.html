@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "subtitle"}}Power, updates, logs and web UI tools.{{end}}
 {{define "content"}}{{with .Data}}
-<div x-data="{ tab: location.hash === '#webui' ? 'webui' : 'logs' }">
+<div x-data="{ tab: location.hash === '#webui' ? 'webui' : (location.hash === '#updates' ? 'updates' : 'logs') }">
   <div class="tabs mb-5" role="tablist" aria-label="System">
     <button type="button" role="tab" @click="tab = 'power'" :aria-selected="tab === 'power'">Power</button>
     <button type="button" role="tab" @click="tab = 'updates'" :aria-selected="tab === 'updates'">Updates</button>
@@ -35,8 +35,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
   </section>
 
-  <section x-show="tab === 'updates'" role="tabpanel" aria-label="Updates" style="display:none" class="panel">
-    {{template "panel-head" (panelHead "01" "Updates" "info:Debian packages")}}
+  <section x-show="tab === 'updates'" role="tabpanel" aria-label="Updates" style="display:none" class="space-y-5">
+  <div class="panel" aria-labelledby="device-update-title">
+    {{template "panel-head" (panelHead "01" "Device update" "id:device-update-title" "info:Signed update file")}}
+    <div class="p-5">{{template "update_section" .Update}}</div>
+  </div>
+  <div class="panel">
+    {{template "panel-head" (panelHead "02" "Debian packages" "info:apt")}}
     <div class="space-y-4 p-5">
       <p class="text-sm text-muted">The output is shown live in the job view.</p>
       <div class="flex flex-wrap gap-3">
@@ -44,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <form method="post" action="/system/upgrade" hx-post="/system/upgrade" hx-swap="none" hx-confirm="All installed packages will be upgraded. This can take a long time."><button class="btn">{{icon "download"}}Upgrade packages</button></form>
       </div>
     </div>
+  </div>
   </section>
 
   {{if .CPU.Supported}}<section x-show="tab === 'cpu'" role="tabpanel" aria-label="CPU" style="display:none">
@@ -69,7 +75,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </section>
 
   <section x-show="tab === 'webui'" role="tabpanel" aria-label="Web UI" style="display:none">
-    {{template "webui_update" .WebUI}}
     <div class="mt-5">{{template "custom_ui" .UI}}</div>
   </section>
 </div>

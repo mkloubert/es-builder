@@ -15,14 +15,14 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# overlay/etc/profile.d/30-emulationstation-session.sh: "emulationstation" on tty1 starts
+# package/etc/profile.d/30-emulationstation-session.sh: "emulationstation" on tty1 starts
 # es-session (spec 2026-10-31-es-session-detect-design.md 4.1). id, tty and the real command are
 # stubs; the shell is an interactive sh (-i).
 # shellcheck disable=SC2016,SC2034
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  F="$ROOT/overlay/etc/profile.d/30-emulationstation-session.sh"
+  F="$ROOT/package/etc/profile.d/30-emulationstation-session.sh"
   T="$BATS_TEST_TMPDIR"
   mkdir -p "$T/stubs" "$T/run"
   printf '#!/bin/sh\necho "${FAKE_USER:-emulationstation}"\n' >"$T/stubs/id"
@@ -32,11 +32,14 @@ setup() {
   chmod +x "$T/stubs/id" "$T/stubs/tty" "$T/stubs/emulationstation" "$T/session"
 }
 
-# in_shell <command> [VAR=value...] : runs the command in an interactive sh that read the file
+# in_shell <command> [VAR=value...] : runs the command in an interactive sh that read the file.
+# setsid gives the shell its own session without a terminal. Without it, an interactive sh turns on
+# job control when the tests run on a terminal (./build.sh test uses docker -t), finds that it is
+# not in the foreground and stops itself with SIGTTIN, so the test hangs.
 in_shell() {
   local cmd=$1
   shift
-  run env PATH="$T/stubs:/usr/bin:/bin" ES_SESSION="$T/session" ES_RUN_DIR="$T/run" "$@" \
+  run setsid -w env PATH="$T/stubs:/usr/bin:/bin" ES_SESSION="$T/session" ES_RUN_DIR="$T/run" "$@" \
     sh -ic ". \"$F\"; $cmd" </dev/null
 }
 

@@ -31,12 +31,25 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"emulationstation/webui/internal/update"
 )
 
 // DefaultHelper is the install path of the sudo-helper.
-const DefaultHelper = "/usr/local/lib/emulationstation/priv"
+const DefaultHelper = "/usr/lib/emulationstation/priv"
+
+// LegacyHelper is the install path on images made before the package move.
+const LegacyHelper = "/usr/local/lib/emulationstation/priv"
+
+// HelperPath returns DefaultHelper if it exists, else LegacyHelper if that exists, else
+// DefaultHelper. stat is os.Stat in production. A new web UI can run on an old image.
+func HelperPath(stat func(string) (os.FileInfo, error)) string {
+	if _, err := stat(DefaultHelper); err == nil {
+		return DefaultHelper
+	}
+	if _, err := stat(LegacyHelper); err == nil {
+		return LegacyHelper
+	}
+	return DefaultHelper
+}
 
 const stderrCap = 64 << 10
 
@@ -154,13 +167,12 @@ func (p Priv) CPUSet(ctx context.Context, value string) error {
 	return p.run(ctx, nil, "cpu-set", value)
 }
 
-// WebUIInstall asks the root helper to install the staged web UI binary and
-// restart the service. The helper checks the version again.
-func (p Priv) WebUIInstall(ctx context.Context, version string) error {
-	if v, ok := update.ParseVersion(version); !ok || v.String() != version {
-		return fmt.Errorf("invalid web ui version %q", version)
-	}
-	return p.run(ctx, nil, "webui-install", version)
+// UpdateInstall asks the root helper to check the staged update bundle again and start the
+// install. It takes no argument: the helper reads its own fixed paths. Exit 0 = started,
+// 1 = busy or not started, 2 = bad bundle or input (or an old helper), 3 = cannot read state.
+// Use IsUsage to tell code 2 from the rest.
+func (p Priv) UpdateInstall(ctx context.Context) error {
+	return p.run(ctx, nil, "update-install")
 }
 
 var throttledRe = regexp.MustCompile(`^0x[0-9a-fA-F]{1,8}$`)

@@ -29,6 +29,7 @@ setup() {
   # Copy of the script in a throw-away repo, so the real files stay untouched
   mkdir -p "$BATS_TEST_TMPDIR/r/scripts"
   cp "$ROOT/scripts/check-license-headers.sh" "$BATS_TEST_TMPDIR/r/scripts/"
+  cp "$ROOT/build.sh" "$BATS_TEST_TMPDIR/r/build.sh"
   printf '#!/usr/bin/env bash\necho hi\n' >"$BATS_TEST_TMPDIR/r/x.sh"
   run "$BATS_TEST_TMPDIR/r/scripts/check-license-headers.sh"
   [ "$status" -eq 1 ]
@@ -38,7 +39,44 @@ setup() {
 @test "check-license-headers skips webui-custom/ (the owner's own web UI files)" {
   mkdir -p "$BATS_TEST_TMPDIR/r/scripts" "$BATS_TEST_TMPDIR/r/webui-custom/static"
   cp "$ROOT/scripts/check-license-headers.sh" "$BATS_TEST_TMPDIR/r/scripts/"
+  cp "$ROOT/build.sh" "$BATS_TEST_TMPDIR/r/build.sh"
   echo 'alert(1)' >"$BATS_TEST_TMPDIR/r/webui-custom/static/my.js"
   run "$BATS_TEST_TMPDIR/r/scripts/check-license-headers.sh"
   [ "$status" -eq 0 ]
+}
+
+@test "check-license-headers skips the base package lists, but not other files in package/" {
+  mkdir -p "$BATS_TEST_TMPDIR/r/scripts" "$BATS_TEST_TMPDIR/r/package/base-packages" "$BATS_TEST_TMPDIR/r/package/etc"
+  cp "$ROOT/scripts/check-license-headers.sh" "$BATS_TEST_TMPDIR/r/scripts/"
+  cp "$ROOT/build.sh" "$BATS_TEST_TMPDIR/r/build.sh"
+  printf 'bash 5.2 arm64\n' >"$BATS_TEST_TMPDIR/r/package/base-packages/rpi4.list"
+  run "$BATS_TEST_TMPDIR/r/scripts/check-license-headers.sh"
+  [ "$status" -eq 0 ]
+  printf 'x\n' >"$BATS_TEST_TMPDIR/r/package/etc/other.list"
+  run "$BATS_TEST_TMPDIR/r/scripts/check-license-headers.sh"
+  [ "$status" -eq 1 ]
+  [[ $output == *"package/etc/other.list"* ]]
+}
+
+@test "check-license-headers reports a file with a truncated header (all file types)" {
+  local r="$BATS_TEST_TMPDIR/r"
+  mkdir -p "$r/scripts"
+  cp "$ROOT/scripts/check-license-headers.sh" "$r/scripts/"
+  cp "$ROOT/build.sh" "$r/build.sh"
+  # a good header passes, in a line-comment file and in a block-comment file
+  { sed -n 1,16p "$ROOT/build.sh"; echo 'echo hi'; } >"$r/ok.sh"
+  { echo '/*'; sed -n 2,16p "$ROOT/build.sh" | sed 's/^# \{0,1\}//'; echo '*/'; echo 'a{}'; } >"$r/ok.css"
+  run "$r/scripts/check-license-headers.sh"
+  [ "$status" -eq 0 ]
+  # the header stops before its last line, or has one space in the copyright line
+  { sed -n 1,15p "$ROOT/build.sh"; echo; echo 'echo hi'; } >"$r/short.sh"
+  { echo '/*'; sed -n 2,15p "$ROOT/build.sh" | sed 's/^# \{0,1\}//'; echo '*/'; echo 'a{}'; } >"$r/short.css"
+  { sed -n 1,16p "$ROOT/build.sh" | sed 's/2026  Marcel/2026 Marcel/'; echo 'echo hi'; } >"$r/space.sh"
+  run "$r/scripts/check-license-headers.sh"
+  [ "$status" -eq 1 ]
+  [[ $output == *"short.sh"* ]]
+  [[ $output == *"short.css"* ]]
+  [[ $output == *"space.sh"* ]]
+  [[ $output != *"ok.sh"* ]]
+  [[ $output != *"ok.css"* ]]
 }

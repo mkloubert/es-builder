@@ -1,0 +1,23 @@
+# EmuStation Builder
+# Copyright (C) 2026  Marcel Joachim Kloubert
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Release signers of EmuStation Builder, in the ssh-keygen "allowed signers" format. Update
+# bundles must be signed by one of these keys (namespace "emustation-update"). Installed as
+# /etc/emulationstation-system/signers/release. Your own keys go to build.conf UPDATE_SIGNERS
+# (installed as signers/device), not here.
+#
+# Add the public release key here (ssh-ed25519 ...).
+release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIx0nDh2bUsI1sJRX6hWeb1eVwZPPVGfg5X8qExWWj4G

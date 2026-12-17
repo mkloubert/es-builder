@@ -1,0 +1,14 @@
+name: good
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11111111111111111111111111111111111111aa # v1.0.0
+      - name: Show
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          echo "$REF"

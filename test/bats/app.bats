@@ -62,11 +62,14 @@ EOF2
   [[ "$output" == *"base layer missing"* ]]
 }
 
-@test "40-provision-app.sh: has the function for the web binary and TLS, and stages webconf.sh" {
+@test "40-provision-app.sh: has the functions for TLS and the package, and stages webconf.sh" {
   load_step
-  declare -F app_build_web_and_tls >/dev/null
-  run app_build_web_and_tls
-  [ "$status" -ne 0 ] # needs the architecture argument
+  declare -F app_install_tls >/dev/null
+  declare -F app_build_deb >/dev/null
+  run app_install_tls
+  [ "$status" -ne 0 ] # needs the kind argument
+  run app_build_deb
+  [ "$status" -ne 0 ] # needs target, architecture and folder
   local root="$BATS_TEST_TMPDIR/root"
   mkdir -p "$root"
   CFG_USER_PASSWORD=x
@@ -106,14 +109,34 @@ EOF2
 @test "app_copy_overlay: copies the tree with modes, keeps modes of existing directories" {
   load_step
   local dst="$BATS_TEST_TMPDIR/root"
-  mkdir -p "$dst/etc" "$dst/usr/local"
+  mkdir -p "$dst/etc" "$dst/usr"
   chmod 0751 "$dst/etc"
-  app_copy_overlay "$ROOT/overlay" "$dst"
-  [ -x "$dst/usr/local/lib/emulationstation/priv" ]
-  [ -f "$dst/etc/nftables.conf" ]
+  app_copy_overlay "$ROOT/package" "$dst"
+  [ -x "$dst/usr/lib/emulationstation/priv" ]
+  [ -f "$dst/etc/emulationstation-system/nftables.conf" ]
   [ -f "$dst/etc/sudoers.d/emulationstation" ]
   [ "$(stat -c %a "$dst/etc")" = 751 ]
-  [ "$(stat -c %a "$dst/usr/local/lib/emulationstation/priv")" = "$(stat -c %a "$ROOT/overlay/usr/local/lib/emulationstation/priv")" ]
+  [ "$(stat -c %a "$dst/usr/lib/emulationstation/priv")" = "$(stat -c %a "$ROOT/package/usr/lib/emulationstation/priv")" ]
+}
+
+@test "app_copy_overlay: keeps an existing /lib symlink (merged /usr) and puts the units behind it" {
+  load_step
+  local dst="$BATS_TEST_TMPDIR/root"
+  mkdir -p "$dst/usr/lib/systemd/system"
+  ln -s usr/lib "$dst/lib"
+  app_copy_overlay "$ROOT/package" "$dst"
+  [ -L "$dst/lib" ]
+  [ "$(readlink "$dst/lib")" = usr/lib ]
+  [ -f "$dst/usr/lib/systemd/system/emulationstation-web.service" ]
+  [ -x "$dst/usr/lib/emulationstation/priv" ]
+}
+
+@test "app_copy_overlay: without a /lib symlink the lib/ folder is created" {
+  load_step
+  local dst="$BATS_TEST_TMPDIR/root"
+  mkdir -p "$dst"
+  app_copy_overlay "$ROOT/package" "$dst"
+  [ -f "$dst/lib/systemd/system/emulationstation-web.service" ]
 }
 
 @test "app_stage_provision: scripts, lib and 0600 build.env; no base scripts; directory 0700" {
@@ -133,29 +156,27 @@ EOF2
   grep -qx 'USER_PASSWORD="secret"' "$p/build.env"
 }
 
-@test "app_write_env: WEBUI_UPDATE_URL is in build.env, the update file paths are not" {
+@test "app_write_env: UPDATE_URL is in build.env, the update file paths are not" {
   load_step
-  CFG_WEBUI_UPDATE_URL=https://example.org/a/b CFG_WEBUI_UPDATE_SSH_KEY=update-keys/key
+  CFG_UPDATE_URL=https://github.com/a/b CFG_UPDATE_SIGNERS=update-keys/signers CFG_UPDATE_SIGNING_KEY=/home/me/key
   local f="$BATS_TEST_TMPDIR/build.env"
   app_write_env "$f"
-  grep -qx 'WEBUI_UPDATE_URL="https://example.org/a/b"' "$f"
-  run ! grep -E 'UPDATE_(SIGNERS|SSH_KEY|KNOWN_HOSTS)' "$f"
+  grep -qx 'UPDATE_URL="https://github.com/a/b"' "$f"
+  run ! grep -E 'SIGNERS|SIGNING_KEY|SSH_KEY|KNOWN_HOSTS' "$f"
 }
 
-@test "app_stage_update_files: copies only the set files, dir 0700, files 0600" {
+@test "app_stage_update_files: copies only the signers file, dir 0700, file 0600" {
   load_step
   local d="$BATS_TEST_TMPDIR/uf"
   ROOT="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$ROOT/update-keys"
-  printf 'k\n' >"$ROOT/update-keys/key"
-  printf 'h\n' >"$ROOT/update-keys/hosts"
-  CFG_WEBUI_UPDATE_SIGNERS="" CFG_WEBUI_UPDATE_SSH_KEY=update-keys/key CFG_WEBUI_UPDATE_KNOWN_HOSTS="$ROOT/update-keys/hosts"
+  printf 's\n' >"$ROOT/update-keys/signers"
+  CFG_UPDATE_SIGNERS=update-keys/signers
   app_stage_update_files "$d"
   [ "$(stat -c %a "$d")" = 700 ]
-  [ "$(cat "$d/ssh-key")" = k ]
-  [ "$(cat "$d/known_hosts")" = h ]
-  [ "$(stat -c %a "$d/ssh-key")" = 600 ]
-  [ ! -e "$d/signers" ]
+  [ "$(cat "$d/signers")" = s ]
+  [ "$(stat -c %a "$d/signers")" = 600 ]
+  [ -z "$(ls -A "$d" | grep -v '^signers$' || true)" ]
 }
 
 @test "app_stage_update_files: nothing set -> empty folder; a missing file or symlink stops the build" {
@@ -163,17 +184,29 @@ EOF2
   local d="$BATS_TEST_TMPDIR/uf"
   ROOT="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$ROOT"
-  CFG_WEBUI_UPDATE_SIGNERS="" CFG_WEBUI_UPDATE_SSH_KEY="" CFG_WEBUI_UPDATE_KNOWN_HOSTS=""
+  CFG_UPDATE_SIGNERS=""
   app_stage_update_files "$d"
   [ -z "$(ls -A "$d")" ]
-  CFG_WEBUI_UPDATE_SIGNERS=missing
+  CFG_UPDATE_SIGNERS=missing
   run app_stage_update_files "$d"
   [ "$status" -ne 0 ]
   printf 's\n' >"$ROOT/real"
   ln -s real "$ROOT/link"
-  CFG_WEBUI_UPDATE_SIGNERS=link
+  CFG_UPDATE_SIGNERS=link
   run app_stage_update_files "$d"
   [ "$status" -ne 0 ]
+}
+
+@test "package/update-signers has only comments and signer lines and is not copied to the image root" {
+  load_step
+  [ -f "$ROOT/package/update-signers" ]
+  # a signer line is "<principal> <key type> <base64 key>" (ssh-keygen allowed_signers)
+  [ -z "$(grep -v '^#' "$ROOT/package/update-signers" | grep -v '^[[:space:]]*$' |
+    grep -Ev '^[A-Za-z0-9._@-]+ (ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa|sk-ssh-ed25519@openssh.com) [A-Za-z0-9+/=]+( .*)?$' || true)" ]
+  local dst="$BATS_TEST_TMPDIR/root"
+  mkdir -p "$dst"
+  app_copy_overlay "$ROOT/package" "$dst"
+  [ ! -e "$dst/update-signers" ]
 }
 
 @test "app_stage_provision: update-files folder exists in the provision folder" {
@@ -185,12 +218,34 @@ EOF2
   [ -d "$root/root/provision/update-files" ]
 }
 
+@test "app_run_scripts: common, then kind scripts, each sorted (the package provisioning runs from postinst)" {
+  load_step
+  local root="$BATS_TEST_TMPDIR/mnt"
+  mkdir -p "$root/root/provision/common" "$root/root/provision/rpi4"
+  : >"$root/root/provision/common/app-20-b.sh"
+  : >"$root/root/provision/common/app-10-a.sh"
+  : >"$root/root/provision/rpi4/app-05-c.sh"
+  TARGET_MNT=$root
+  CFG_EPICNOIR_REF=abc
+  chroot_run() { echo "$*" >>"$CALLS"; }
+  app_run_scripts rpi4 rpi4 arm64 root/provision
+  [[ "$(sed -n 1p "$CALLS")" == *"CFG_TARGET=rpi4 CFG_TARGET_KIND=rpi4 "*"bash /root/provision/common/app-10-a.sh" ]]
+  [[ "$(sed -n 2p "$CALLS")" == *"bash /root/provision/common/app-20-b.sh" ]]
+  [[ "$(sed -n 3p "$CALLS")" == *"bash /root/provision/rpi4/app-05-c.sh" ]]
+  [ "$(wc -l <"$CALLS")" -eq 3 ]
+  # a failing script stops the step
+  chroot_run() { return 1; }
+  run app_run_scripts rpi4 rpi4 arm64 root/provision
+  [ "$status" -ne 0 ]
+  [[ $output == *"Provisioning failed: common/app-10-a.sh"* ]]
+}
+
 # --- app-10-security.sh --------------------------------------------------------
 
 security_root() {
   local r=$1
   mkdir -p "$r"
-  app_copy_overlay "$ROOT/overlay" "$r"
+  app_copy_overlay "$ROOT/package" "$r"
   mkdir -p "$r/etc/ssh"
   : >"$r/etc/ssh/ssh_host_ed25519_key"
   : >"$r/etc/ssh/ssh_host_ed25519_key.pub"
@@ -199,7 +254,7 @@ security_root() {
   # that checks the syntax of a copy (visudo -c accepts any owner with -f only as root).
 }
 
-@test "app-10-security.sh: modes, enables ssh/nftables/fail2ban, no host keys, ssh.socket off, purge installed packages only" {
+@test "app-10-security.sh: no host keys, purge installed packages only, then mask again" {
   load_step
   make_cmd_stubs chown systemctl apt-get
   cat >"$STUBS/dpkg-query" <<'EOF2'
@@ -207,6 +262,7 @@ security_root() {
 case "${@: -1}" in
   avahi-daemon | rpcbind) printf 'install ok installed' ;;
   triggerhappy) printf 'deinstall ok config-files' ;;
+  emulationstation-system) [[ $* == *'${db:Status-Status}'* ]] && printf 'installed' ;;
   *) exit 1 ;;
 esac
 EOF2
@@ -216,39 +272,49 @@ EOF2
   run env PROVISION_ROOT="$r" bash "$ROOT/provision/common/app-10-security.sh"
   echo "$output"
   [ "$status" -eq 0 ]
-  [ "$(stat -c %a "$r/etc/sudoers.d/emulationstation")" = 440 ]
-  [ "$(stat -c %a "$r/usr/local/lib/emulationstation/priv")" = 755 ]
-  [ "$(stat -c %a "$r/usr/local/lib/emulationstation/wifi-apply")" = 755 ]
-  [ "$(stat -c %a "$r/etc/nftables.conf")" = 644 ]
-  grep -q 'chown root:root .*/etc/sudoers.d/emulationstation' "$CALLS"
-  grep -qx 'systemctl enable ssh.service' "$CALLS"
-  grep -qx 'systemctl enable nftables.service' "$CALLS"
-  grep -qx 'systemctl enable fail2ban.service' "$CALLS"
-  grep -qx 'systemctl disable ssh.socket' "$CALLS"
   grep -qx 'apt-get -y purge avahi-daemon rpcbind' "$CALLS"
-  grep -q '^systemctl mask avahi-daemon.service' "$CALLS"
+  # the purge may remove the masks of the package (postrm), so they are set again after it
+  [ "$(grep -n '^apt-get -y purge' "$CALLS" | cut -d: -f1)" -lt "$(grep -n '^systemctl mask avahi-daemon.service' "$CALLS" | cut -d: -f1)" ]
   run ! ls "$r"/etc/ssh/ssh_host_*
+  # owner/mode, visudo and enable are done by the package (provision-pkg.bats)
+  run ! grep -q 'systemctl enable' "$CALLS"
 }
 
-@test "app-10-security.sh: nothing to purge -> apt-get is not called; invalid sudoers file -> abort" {
+@test "app-10-security.sh: the purge removed emulationstation-system -> the build fails" {
   load_step
   make_cmd_stubs chown systemctl apt-get
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$STUBS/dpkg-query"
+  cat >"$STUBS/dpkg-query" <<'EOF2'
+#!/usr/bin/env bash
+case "${@: -1}" in
+  avahi-daemon) printf 'install ok installed' ;;
+  emulationstation-system) printf 'not-installed' ;;
+  *) exit 1 ;;
+esac
+EOF2
+  chmod +x "$STUBS/dpkg-query"
+  local r="$BATS_TEST_TMPDIR/r"
+  security_root "$r"
+  run env PROVISION_ROOT="$r" bash "$ROOT/provision/common/app-10-security.sh"
+  [ "$status" -ne 0 ]
+  [[ $output == *"emulationstation-system is not installed any more"* ]]
+  grep -qx 'apt-get -y purge avahi-daemon' "$CALLS"
+  run ! grep -q '^systemctl mask' "$CALLS"
+}
+
+@test "app-10-security.sh: nothing to purge -> apt-get is not called" {
+  load_step
+  make_cmd_stubs chown systemctl apt-get
+  printf '#!/usr/bin/env bash\n[ "${*: -1}" = emulationstation-system ] && printf installed && exit 0\nexit 1\n' >"$STUBS/dpkg-query"
   chmod +x "$STUBS/dpkg-query"
   local r="$BATS_TEST_TMPDIR/r"
   security_root "$r"
   run env PROVISION_ROOT="$r" bash "$ROOT/provision/common/app-10-security.sh"
   [ "$status" -eq 0 ]
   run ! grep -q '^apt-get' "$CALLS"
-  chmod 0644 "$r/etc/sudoers.d/emulationstation"
-  printf 'emulationstation ALL=(root NOPASSWD\n' >"$r/etc/sudoers.d/emulationstation"
-  run env PROVISION_ROOT="$r" bash "$ROOT/provision/common/app-10-security.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *sudoers* ]]
 }
 
 @test "overlay: sshd config has the port and the secure settings; jails have the fixed values" {
-  local c="$ROOT/overlay/etc/ssh/sshd_config.d/10-emulationstation.conf" j="$ROOT/overlay/etc/fail2ban/jail.d/emulationstation.conf"
+  local c="$ROOT/package/etc/ssh/sshd_config.d/10-emulationstation.conf" j="$ROOT/package/etc/fail2ban/jail.d/emulationstation.conf"
   grep -qx 'Port 11911' "$c"
   grep -qx 'ListenAddress 0.0.0.0' "$c"
   grep -qx 'PermitRootLogin no' "$c"
@@ -264,7 +330,7 @@ EOF2
 }
 
 @test "overlay: nftables.conf has no flush ruleset and allows only 11911/11944" {
-  local n="$ROOT/overlay/etc/nftables.conf"
+  local n="$ROOT/package/etc/emulationstation-system/nftables.conf"
   run ! grep -E '^[[:space:]]*flush ruleset' "$n"
   # no "destroy" (needs Linux 6.3, the Debian 12 VM has 6.1): make the table exist, then delete it
   run ! grep -q destroy <(grep -v '^#' "$n")
@@ -278,12 +344,25 @@ EOF2
 }
 
 @test "overlay: nftables.service drop-in clears ExecStop and never flushes the whole ruleset" {
-  local d="$ROOT/overlay/etc/systemd/system/nftables.service.d/keep-f2b.conf"
+  local d="$ROOT/package/etc/systemd/system/nftables.service.d/keep-f2b.conf"
   [ -f "$d" ]
   grep -qx 'ExecStop=' "$d"
   grep -qxF 'ExecStop=/usr/sbin/nft "table inet filter; delete table inet filter"' "$d"
   run ! grep -q destroy <(grep -v '^#' "$d")
   run ! grep -E 'flush ruleset' <(grep -v '^#' "$d")
+}
+
+@test "overlay: nftables.service drop-in emulationstation.conf resets and sets ExecStart and ExecReload" {
+  local d="$ROOT/package/etc/systemd/system/nftables.service.d/emulationstation.conf"
+  [ -f "$d" ]
+  [ "$(grep -v '^#' "$d" | grep -v '^$')" = "$(printf '%s\n' '[Service]' 'ExecStart=' \
+    'ExecStart=/usr/sbin/nft -f /etc/emulationstation-system/nftables.conf' 'ExecReload=' \
+    'ExecReload=/usr/sbin/nft -f /etc/emulationstation-system/nftables.conf')" ]
+  grep -q 'GNU Affero General Public License' "$d"
+}
+
+@test "overlay: keep-f2b.conf does not point at the old /etc/nftables.conf" {
+  [ -z "$(grep -v '^#' "$ROOT/package/etc/systemd/system/nftables.service.d/keep-f2b.conf" | grep '/etc/nftables.conf' || true)" ]
 }
 
 # --- Web service (Task 8) --------------------------------------------------------
@@ -438,9 +517,9 @@ make_full_webconf() {
 }
 
 @test "emulationstation-web.service: required settings, and none of the forbidden sandbox options" {
-  local u="$ROOT/overlay/etc/systemd/system/emulationstation-web.service"
+  local u="$ROOT/package/lib/systemd/system/emulationstation-web.service"
   grep -qx 'User=emulationstation' "$u"
-  grep -qx 'ExecStart=/usr/local/bin/emulationstation-web serve --config /etc/emulationstation-web/web.conf' "$u"
+  grep -qx 'ExecStart=/usr/bin/emulationstation-web serve --config /etc/emulationstation-web/web.conf' "$u"
   grep -qx 'StateDirectory=emulationstation-web' "$u"
   grep -qx 'Restart=on-failure' "$u"
   grep -qx 'After=network-online.target emulationstation-firstboot.service' "$u"
@@ -453,9 +532,10 @@ make_full_webconf() {
   run ! grep -E '^(PrivateDevices|RestrictSUIDSGID|CapabilityBoundingSet)=' "$u"
 }
 
-@test "app-30-webui.sh enables the service and uses credentials with --password-stdin only" {
+@test "app-30-webui.sh uses credentials with --password-stdin only; the package enables the service" {
   local s="$ROOT/provision/common/app-30-webui.sh"
-  grep -q 'systemctl enable emulationstation-web.service' "$s"
+  grep -q 'systemctl enable emulationstation-web.service' "$ROOT/package/usr/lib/emulationstation/provision/30-webui.sh"
+  run ! grep -q 'systemctl enable' "$s"
   grep -q -- '--password-stdin' "$s"
   run ! grep -E -- '--password[ =]' "$s"
 }
@@ -558,82 +638,13 @@ EOF2
   [ ! -e "$fake/webui/custom/templates/partials" ]
 }
 
-@test "rpi4/app-10-cpu.sh: enables emulationstation-cpu.service; idempotent; dies without the unit" {
-  local r="$BATS_TEST_TMPDIR/r" d="$BATS_TEST_TMPDIR/stubs-cpu"
-  mkdir -p "$d" "$r/etc/systemd/system"
-  printf '#!/bin/bash\nprintf "systemctl %%s\\n" "$*" >>"%s"\n' "$CALLS" >"$d/systemctl"
-  chmod +x "$d/systemctl"
-  run env PATH="$d:$PATH" PROVISION_ROOT="$r" bash "$ROOT/provision/rpi4/app-10-cpu.sh"
-  [ "$status" -ne 0 ]
-  [[ $output == *"emulationstation-cpu.service"* ]]
-  cp "$ROOT/overlay/etc/systemd/system/emulationstation-cpu.service" "$r/etc/systemd/system/"
-  run env PATH="$d:$PATH" PROVISION_ROOT="$r" bash "$ROOT/provision/rpi4/app-10-cpu.sh"
-  [ "$status" -eq 0 ]
-  run env PATH="$d:$PATH" PROVISION_ROOT="$r" bash "$ROOT/provision/rpi4/app-10-cpu.sh"
-  [ "$status" -eq 0 ]
-  [ "$(grep -c '^systemctl enable emulationstation-cpu.service$' "$CALLS")" -eq 2 ]
-}
-
 @test "emulationstation-cpu.service: oneshot, runs priv cpu-apply, opens nothing" {
-  local u="$ROOT/overlay/etc/systemd/system/emulationstation-cpu.service"
+  local u="$ROOT/package/lib/systemd/system/emulationstation-cpu.service"
   grep -qx 'Type=oneshot' "$u"
-  grep -qx 'ExecStart=/usr/local/lib/emulationstation/priv cpu-apply' "$u"
+  grep -qx 'ExecStart=/usr/lib/emulationstation/priv cpu-apply' "$u"
   grep -qx 'WantedBy=multi-user.target' "$u"
   run grep -E 'Listen|Socket|Port' "$u"
   [ "$status" -ne 0 ]
-}
-
-# --- Web UI version from git tags ------------------------------------------------
-
-# mk_tag_repo <dir> : git repo with one commit; tags are added by the test.
-mk_tag_repo() {
-  mkdir -p "$1"
-  git -C "$1" init -q
-  git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
-}
-
-@test "app_web_version: highest webui-v tag by number, other tags ignored" {
-  load_step
-  local r="$BATS_TEST_TMPDIR/repo"
-  mk_tag_repo "$r"
-  git -C "$r" tag webui-v0.1.2
-  git -C "$r" tag webui-v0.1.10
-  git -C "$r" tag webui-v0.1.9
-  git -C "$r" tag other-v9.0.0
-  git -C "$r" tag webui-v1.2.3-rc1
-  run app_web_version "$r"
-  [ "$status" -eq 0 ]
-  [ "$output" = "0.1.10" ]
-}
-
-@test "app_web_version: no tag -> 0.0.0" {
-  load_step
-  local r="$BATS_TEST_TMPDIR/repo"
-  mk_tag_repo "$r"
-  run app_web_version "$r"
-  [ "$status" -eq 0 ]
-  [ "$output" = "0.0.0" ]
-}
-
-@test "app_web_version: no .git -> 0.0.0" {
-  load_step
-  mkdir -p "$BATS_TEST_TMPDIR/plain"
-  run app_web_version "$BATS_TEST_TMPDIR/plain"
-  [ "$status" -eq 0 ]
-  [ "$output" = "0.0.0" ]
-}
-
-@test "app_web_version: a tag that HEAD does not contain is ignored" {
-  load_step
-  local r="$BATS_TEST_TMPDIR/repo"
-  mk_tag_repo "$r"
-  git -C "$r" tag webui-v0.1.2
-  git -C "$r" checkout -q -b side
-  git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
-  git -C "$r" tag webui-v0.9.0
-  git -C "$r" checkout -q -
-  run app_web_version "$r"
-  [ "$output" = "0.1.2" ]
 }
 
 @test "app_tls_sans: rpi4 adds IP:10.42.0.1 to the extra SANs, vm does not" {

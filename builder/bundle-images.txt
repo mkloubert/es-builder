@@ -1,0 +1,15 @@
+# Pinned inputs of "./build.sh bundle" (spec 2026-12-17-update-bundle-design.md 4.4, 4.13).
+# KEY=VALUE lines, read by builder/lib/bundle.sh (bundle_images_get). Lines with # are comments.
+#
+# BUNDLE_IMAGE: the target OS container that computes the dependencies (Debian 12). It must be
+# pinned by digest; "./build.sh bundle" stops while it is not. The digest is the multi-arch index
+# of debian:bookworm (looked up on 2026-12-17). To update it:
+#   docker buildx imagetools inspect debian:bookworm   (the "Digest:" line)
+BUNDLE_IMAGE=debian:bookworm@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+#
+# RPI_KEY_URL, RPI_KEY_SHA256: the public key of the Raspberry Pi OS apt archive (rpi4 only). The
+# builder container downloads it and checks the sha256; then the target OS container uses it with
+# "deb [signed-by=...] http://archive.raspberrypi.com/debian/ bookworm main".
+# Key: "Raspberry Pi Archive Signing Key", fingerprint CF8A 1AF5 02A2 AA2D 763B AE7E 82B1 2992 7FA3 303E.
+RPI_KEY_URL=https://archive.raspberrypi.com/debian/raspberrypi.gpg.key
+RPI_KEY_SHA256=76603890d82a492175caf17aba68dc73acb1189c9fd58ec0c19145dfa3866d56
