@@ -1036,3 +1036,134 @@ wi_elf() {
   [ ! -L "$PRIV_TEST_INSTALL/new.tmp" ]
   run -1 grep -q systemd-run "$CALLS"
 }
+
+# --- wifi-show / wifi-set (spec 2026-12-17-wifi-hotspot-design.md 4.9) ---
+
+# wf_setup : fake root for the keyfiles, a fake wlan0, nmwifi.sh from the repo, the shared cases
+wf_setup() {
+  export PRIV_TEST_NMWIFI="$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  export PRIV_TEST_ROOT="$BATS_TEST_TMPDIR/root"
+  export PRIV_TEST_SYS_NET="$BATS_TEST_TMPDIR/sysnet"
+  mkdir -p "$PRIV_TEST_ROOT" "$PRIV_TEST_SYS_NET/wlan0/wireless"
+  WS_ROOT=$PRIV_TEST_ROOT
+  # shellcheck source=overlay/usr/local/lib/emulationstation/nmwifi.sh
+  . "$PRIV_TEST_NMWIFI"
+  # shellcheck source=test/lib/wifi-set-cases.sh
+  . "$ROOT/test/lib/wifi-set-cases.sh"
+  export STDIN_COPY="$BATS_TEST_TMPDIR/stdin"
+  stub systemd-run 'cat >>"$STDIN_COPY"'
+  stub nmcli
+}
+
+@test "priv: wifi-show without keyfiles -> client mode, empty SSIDs" {
+  need_nonroot
+  wf_setup
+  run "$PRIV" wifi-show
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'WIFI_DEVICE=yes\nMODE=client\nCLIENT_SSID_HEX=\nHOTSPOT_SSID_HEX=\nHOTSPOT_ADDRESS=10.42.0.1')" ]
+}
+
+@test "priv: wifi-show with the client only; no wlan0 -> WIFI_DEVICE=no" {
+  need_nonroot
+  wf_setup
+  ws_fixture
+  run "$PRIV" wifi-show
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'WIFI_DEVICE=yes\nMODE=client\nCLIENT_SSID_HEX=486f6d65\nHOTSPOT_SSID_HEX=\nHOTSPOT_ADDRESS=10.42.0.1')" ]
+  rm -rf "$PRIV_TEST_SYS_NET/wlan0"
+  run "$PRIV" wifi-show
+  [ "$status" -eq 0 ]
+  [[ $output == WIFI_DEVICE=no$'\n'* ]]
+}
+
+@test "priv: wifi-show with both in hotspot mode, odd SSID, byte-list SSID; never a key" {
+  need_nonroot
+  wf_setup
+  nmwifi_write "$(ws_client_file)" '123;45' "$WS_KEY1" false
+  nmwifi_hotspot_write "$(ws_hotspot_file)" ' Spiel-Zone äö ' "$WS_KEY2" true
+  run "$PRIV" wifi-show
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'WIFI_DEVICE=yes\nMODE=hotspot\nCLIENT_SSID_HEX=%s\nHOTSPOT_SSID_HEX=%s\nHOTSPOT_ADDRESS=10.42.0.1' \
+    "$(nmwifi_str_to_hex '123;45')" "$(nmwifi_str_to_hex ' Spiel-Zone äö ')")" ]
+  [[ $output != *"$WS_KEY1"* && $output != *"$WS_KEY2"* && $output != *psk* && $output != *PSK* ]]
+}
+
+@test "priv: wifi-show: a keyfile without SSID or not readable -> exit 3" {
+  need_nonroot
+  wf_setup
+  mkdir -p "$(dirname "$(ws_client_file)")"
+  printf '[connection]\nid=emulationstation-wifi\n' >"$(ws_client_file)"
+  run "$PRIV" wifi-show
+  [ "$status" -eq 3 ]
+  ws_fixture
+  chmod 000 "$(ws_client_file)"
+  run "$PRIV" wifi-show
+  [ "$status" -eq 3 ]
+  run "$PRIV" wifi-show extra
+  [ "$status" -eq 2 ]
+}
+
+@test "priv: wifi-set good input -> one systemd-run --wait --pipe call with the lines on stdin" {
+  need_nonroot
+  wf_setup
+  ws_fixture
+  ws_good >"$BATS_TEST_TMPDIR/in"
+  run "$PRIV" wifi-set <"$BATS_TEST_TMPDIR/in"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = 'systemd-run --wait --pipe --collect --quiet -- /usr/local/lib/emulationstation/wifi-apply write' ]
+  cmp "$STDIN_COPY" "$BATS_TEST_TMPDIR/in"
+  # priv writes nothing itself
+  [ ! -e "$(ws_hotspot_file)" ]
+  run ! grep -q '^nmcli' "$CALLS"
+}
+
+@test "priv: wifi-set passes the exit code of the unit on" {
+  need_nonroot
+  wf_setup
+  ws_fixture
+  stub systemd-run 'cat >/dev/null; exit 1'
+  ws_good >"$BATS_TEST_TMPDIR/in"
+  run "$PRIV" wifi-set <"$BATS_TEST_TMPDIR/in"
+  [ "$status" -eq 1 ]
+  stub systemd-run 'cat >/dev/null; exit 2'
+  run "$PRIV" wifi-set <"$BATS_TEST_TMPDIR/in"
+  [ "$status" -eq 2 ]
+}
+
+@test "priv: wifi-set every bad input -> exit 2, no systemd-run call" {
+  need_nonroot
+  wf_setup
+  ws_fixture
+  ws_bad_files "$BATS_TEST_TMPDIR/bad"
+  local f
+  for f in "$BATS_TEST_TMPDIR"/bad/*; do
+    run "$PRIV" wifi-set <"$f"
+    [ "$status" -eq 2 ] || { echo "not refused: ${f##*/} ($status)"; return 1; }
+  done
+  [ ! -s "$CALLS" ]
+}
+
+@test "priv: wifi-set without wlan0 or with arguments -> exit 2, no call" {
+  need_nonroot
+  wf_setup
+  ws_fixture
+  ws_good >"$BATS_TEST_TMPDIR/in"
+  run "$PRIV" wifi-set x <"$BATS_TEST_TMPDIR/in"
+  [ "$status" -eq 2 ]
+  rm -rf "$PRIV_TEST_SYS_NET/wlan0"
+  run "$PRIV" wifi-set <"$BATS_TEST_TMPDIR/in"
+  [ "$status" -eq 2 ]
+  [ ! -s "$CALLS" ]
+}
+
+@test "priv: the usage text lists wifi-show and wifi-set" {
+  need_nonroot
+  run --separate-stderr "$PRIV"
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *wifi-show* ]]
+  [[ "$stderr" == *wifi-set* ]]
+}
+
+@test "priv: nmwifi.sh path override is ignored for root (fixed path in the script)" {
+  grep -qx 'NMWIFI_LIB=/usr/local/lib/emulationstation/nmwifi.sh' "$PRIV"
+}

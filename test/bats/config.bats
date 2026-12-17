@@ -230,3 +230,22 @@ update_repo() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"relative to the repository"* ]]
 }
+
+@test "config_load: WIFI_MODE defaults to client; the hotspot keys reach build.env" {
+  config_load "$FIX/build.conf.simple"
+  [ "$CFG_WIFI_MODE" = client ]
+  [ -z "$CFG_HOTSPOT_SSID" ]
+  [ -z "$CFG_HOTSPOT_PASSWORD" ]
+  printf 'USER_PASSWORD=x\nWIFI_MODE=hotspot\nHOTSPOT_SSID=Zone\nHOTSPOT_PASSWORD=secret pass\n' >"$BATS_TEST_TMPDIR/h.conf"
+  config_load "$BATS_TEST_TMPDIR/h.conf"
+  [ "$CFG_WIFI_MODE" = hotspot ]
+  [ "$CFG_HOTSPOT_SSID" = Zone ]
+  [ "$CFG_HOTSPOT_PASSWORD" = 'secret pass' ]
+  # shellcheck source=/dev/null
+  . "$ROOT/builder/steps/40-provision-app.sh"
+  app_write_env "$BATS_TEST_TMPDIR/build.env"
+  grep -qx 'WIFI_MODE="hotspot"' "$BATS_TEST_TMPDIR/build.env"
+  grep -qx 'HOTSPOT_SSID="Zone"' "$BATS_TEST_TMPDIR/build.env"
+  grep -qx 'HOTSPOT_PASSWORD="secret pass"' "$BATS_TEST_TMPDIR/build.env"
+  [ "$(stat -c %a "$BATS_TEST_TMPDIR/build.env")" = 600 ]
+}

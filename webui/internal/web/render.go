@@ -54,6 +54,7 @@ var navItems = []navItem{
 	{Key: "usb", Label: "USB", Href: "/usb", Icon: "usb"},
 	{Key: "bios", Label: "BIOS", Href: "/bios", Icon: "cpu"},
 	{Key: "controllers", Label: "Controllers", Href: "/controllers", Icon: "joystick"},
+	{Key: "network", Label: "Network", Href: "/network", Icon: "wifi"},
 	{Key: "system", Label: "System", Href: "/system", Icon: "server"},
 	{Key: "settings", Label: "Settings", Href: "/settings", Icon: "settings"},
 	{Key: "about", Label: "About & licenses", Href: "/about", Icon: "info"},

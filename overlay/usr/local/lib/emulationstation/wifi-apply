@@ -1,0 +1,145 @@
+#!/bin/bash
+# EmuStation Builder
+# Copyright (C) 2026  Marcel Joachim Kloubert
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Writes the Wi-Fi keyfiles and switches between client and hotspot
+# (spec 2026-12-17-wifi-hotspot-design.md 4.9). Started only by systemd, as root:
+#   wifi-apply write     from "priv wifi-set" (systemd-run --pipe), the lines on stdin. It checks
+#                        every rule again (never trust the caller), writes or removes the two
+#                        keyfiles, sets autoconnect, and starts "activate" 3 seconds later in its
+#                        own unit, so the web UI can answer before the connection drops.
+#   wifi-apply activate  reloads NetworkManager and brings the profile of the mode up.
+# Both take the lock /run/emulationstation-wifi.lock (flock), so two runs never mix their changes.
+# It is not in sudoers. Without INVOCATION_ID (set by systemd for every unit) it refuses to run.
+# Exit codes: 0 = ok, 1 = a file could not be written or the unit could not start, 2 = bad input
+# or not started by systemd; "activate" passes the exit code of "nmcli connection up" on.
+#
+# Deviation from the project shebang rule (#!/usr/bin/env bash): this script runs as root, so it
+# uses the fixed path /bin/bash and does not look up bash through PATH.
+set -euo pipefail
+
+# Do not trust the caller's PATH. Tests may set PRIV_TEST_PATH, but only when not running as root.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "$EUID" -ne 0 ] && [ -n "${PRIV_TEST_PATH:-}" ]; then
+  PATH=$PRIV_TEST_PATH
+fi
+export PATH
+
+# Tests may move the helper, the root of the keyfiles, /sys/class/net and the lock file, but only
+# when not root. The lock lives in /run, which only root can write.
+NMWIFI_LIB=/usr/local/lib/emulationstation/nmwifi.sh
+WIFI_ROOT=
+WIFI_SYS_NET=/sys/class/net
+WIFI_LOCK=/run/emulationstation-wifi.lock
+if [ "$EUID" -ne 0 ]; then
+  if [ -n "${PRIV_TEST_LOCK:-}" ]; then WIFI_LOCK=$PRIV_TEST_LOCK; fi
+  if [ -n "${PRIV_TEST_NMWIFI:-}" ]; then NMWIFI_LIB=$PRIV_TEST_NMWIFI; fi
+  if [ -n "${PRIV_TEST_ROOT:-}" ]; then WIFI_ROOT=$PRIV_TEST_ROOT; fi
+  if [ -n "${PRIV_TEST_SYS_NET:-}" ]; then WIFI_SYS_NET=$PRIV_TEST_SYS_NET; fi
+fi
+
+# fail <code> <text> : one line to stderr, then exit. Under "systemd-run --pipe" stderr goes back
+# to priv and the web UI, which logs it. It does not go to the journal directly.
+fail() {
+  printf 'wifi-apply: %s\n' "$2" >&2
+  exit "$1"
+}
+
+[ -n "${INVOCATION_ID:-}" ] || fail 2 "runs only from systemd"
+[ $# -eq 1 ] || fail 2 "usage: wifi-apply write|activate"
+
+# shellcheck source=overlay/usr/local/lib/emulationstation/nmwifi.sh
+. "$NMWIFI_LIB"
+
+# lock : takes the Wi-Fi lock (fd 9, waits at most 30 s), so two runs never mix their file
+# changes (both profiles must never end with autoconnect=false). It is freed when the script ends.
+lock() {
+  exec 9>"$WIFI_LOCK" || fail 1 "could not open the lock file"
+  flock -w 30 9 || fail 1 "busy, another Wi-Fi change is running"
+}
+
+# unlock : frees the Wi-Fi lock early
+unlock() { exec 9>&-; }
+
+# start_activation : stops a pending activation (a save within 3 s of the last one) and starts a
+# new one 3 s later. Tries twice, because the old transient unit may need a moment to go away.
+start_activation() {
+  local units=(emulationstation-wifi-activate.timer emulationstation-wifi-activate.service) try
+  for try in 1 2; do
+    systemctl stop "${units[@]}" >/dev/null 2>&1 || true
+    systemctl reset-failed "${units[@]}" >/dev/null 2>&1 || true
+    if systemd-run --on-active=3 --collect --unit=emulationstation-wifi-activate -- \
+      /usr/local/lib/emulationstation/wifi-apply activate; then
+      return 0
+    fi
+    [ "$try" = 2 ] || sleep 1
+  done
+  return 1
+}
+
+# apply_profile <writer> <file> <ssid-hex> <key> <autoconnect> : removes the profile (empty SSID),
+# writes it new (a key is given) or keeps it and sets only autoconnect (empty key)
+apply_profile() {
+  local writer=$1 f=$2 ssid_hex=$3 key=$4 auto=$5
+  if [ -z "$ssid_hex" ]; then
+    rm -f -- "$f"
+  elif [ -n "$key" ]; then
+    "$writer" "$f" "$(nmwifi_hex_to_str "$ssid_hex")" "$key" "$auto"
+  else
+    nmwifi_set_autoconnect "$f" "$auto"
+  fi
+}
+
+case "$1" in
+  write)
+    [ -e "$WIFI_SYS_NET/wlan0/wireless" ] || fail 2 "this device has no Wi-Fi"
+    # The rules are checked under the lock, so no other run can change the files in between.
+    lock
+    nmwifi_check_set_input "$WIFI_ROOT" || fail 2 "invalid Wi-Fi settings"
+    # The profile of the chosen mode is written first, so the device never ends with both profiles
+    # off when a later step fails.
+    if [ "$SET_MODE" = hotspot ]; then
+      first=(nmwifi_hotspot_write "$WIFI_ROOT$NMHOTSPOT_FILE" "$SET_HOTSPOT_SSID_HEX" "$SET_HOTSPOT_PSK" true)
+      second=(nmwifi_write "$WIFI_ROOT$NMWIFI_FILE" "$SET_CLIENT_SSID_HEX" "$SET_CLIENT_PSK" false)
+    else
+      first=(nmwifi_write "$WIFI_ROOT$NMWIFI_FILE" "$SET_CLIENT_SSID_HEX" "$SET_CLIENT_PSK" true)
+      second=(nmwifi_hotspot_write "$WIFI_ROOT$NMHOTSPOT_FILE" "$SET_HOTSPOT_SSID_HEX" "$SET_HOTSPOT_PSK" false)
+    fi
+    if ! apply_profile "${first[@]}" || ! apply_profile "${second[@]}"; then
+      fail 1 "could not write the Wi-Fi settings"
+    fi
+    printf 'wifi-apply: Wi-Fi settings saved, mode %s\n' "$SET_MODE" >&2
+    start_activation || fail 1 "could not start the activation"
+    ;;
+  # The lock is held only for the reload and the mode read, so a "write" never waits for a slow
+  # "nmcli connection up". A write after this point starts a new activation anyway.
+  activate)
+    lock
+    nmcli connection reload || fail 1 "could not reload the connections"
+    mode=$(nmwifi_mode_get "$WIFI_ROOT")
+    unlock
+    rc=0
+    if [ "$mode" = hotspot ]; then
+      nmcli connection up emulationstation-hotspot || rc=$?
+    else
+      # The hotspot may not be active; that is fine.
+      nmcli connection down emulationstation-hotspot >/dev/null 2>&1 || true
+      nmcli connection up emulationstation-wifi || rc=$?
+    fi
+    exit "$rc"
+    ;;
+  *) fail 2 "usage: wifi-apply write|activate" ;;
+esac

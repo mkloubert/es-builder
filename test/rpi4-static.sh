@@ -361,6 +361,17 @@ wifi_radio_on() {
     ! grep -qx 'WirelessEnabled=false' "$R/var/lib/NetworkManager/NetworkManager.state"
 }
 
+# nm_psk_hex : every psk= line of our NetworkManager connections is 64 hex digits (a pass phrase
+# must never be stored). No connection file is fine.
+nm_psk_hex() {
+  local f
+  for f in "$R"/etc/NetworkManager/system-connections/emulationstation-*.nmconnection; do
+    [ -f "$f" ] || continue
+    if grep -E '^psk=' "$f" | grep -qvE '^psk=[0-9a-f]{64}$'; then return 1; fi
+  done
+  return 0
+}
+
 checks_app() {
   checks_web "ARM aarch64"
   checks_controllers
@@ -371,6 +382,8 @@ checks_app() {
   checks_webui_update
   check "emulationstation-cpu.service enabled" is_wanted multi-user.target emulationstation-cpu.service
   check "Wi-Fi radio on (rfkill state 0, WirelessEnabled=true)" wifi_radio_on
+  check "dnsmasq binary present (Wi-Fi hotspot)" test -x "$R/usr/sbin/dnsmasq"
+  check "Wi-Fi connections: every psk= is 64 hex digits" nm_psk_hex
 }
 
 run_checks() {

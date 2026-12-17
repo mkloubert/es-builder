@@ -50,6 +50,7 @@ set_file 0644 /etc/systemd/system/nftables.service.d/keep-f2b.conf
 set_file 0644 /etc/systemd/system/ssh.socket.d/10-emulationstation.conf
 set_file 0644 /etc/systemd/resolved.conf.d/10-emulationstation.conf
 set_file 0755 /usr/local/lib/emulationstation/priv
+set_file 0755 /usr/local/lib/emulationstation/wifi-apply
 set_file 0440 /etc/sudoers.d/emulationstation
 # A broken sudoers file would lock out sudo completely, so stop the build here.
 visudo -cf "$R/etc/sudoers.d/emulationstation" >/dev/null || die "sudoers file is invalid"

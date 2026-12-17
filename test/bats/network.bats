@@ -37,6 +37,9 @@ setup() {
   printf '1\n' >"$R/var/lib/systemd/rfkill/platform-xyz:bluetooth"
   printf '#!/usr/bin/env bash\necho "chown $*" >>"$CALLS"\n' >"$STUBS/chown"
   chmod +x "$STUBS/chown"
+  printf '#!/usr/bin/env bash\necho "apt-get $*" >>"$CALLS"\n' >"$STUBS/apt-get"
+  chmod +x "$STUBS/apt-get"
+  PATH="$STUBS:$PATH"
   : >"$CALLS"
   export CALLS
 }
@@ -61,7 +64,7 @@ nm() { echo "$R/etc/NetworkManager/system-connections/emulationstation-wifi.nmco
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$(nm)")" = 600 ]
   grep -qx 'ssid=My Net' "$(nm)"
-  grep -qx 'psk=pass word;#1' "$(nm)"
+  grep -qx 'psk=b69972308c12384c9d3acc55ad9c1da4a1d737f187513f97aa798599dc03864c' "$(nm)"
   grep -qx 'key-mgmt=wpa-psk' "$(nm)"
   grep -qx "chown root:root $(nm)" "$CALLS"
   grep -qx "chown root:root $R/usr/local/lib/emulationstation/nmwifi.sh" "$CALLS"
@@ -222,4 +225,271 @@ run_fb40() {
   KIND=vm run_fb40
   [ "$status" -eq 0 ]
   run ! grep -q WIFI_COUNTRY "$R/usr/local/lib/emulationstation/firstboot.conf"
+}
+
+# --- nmwifi.sh: key, hotspot file, autoconnect, SSID read, mode ---------------------------
+
+
+@test "nmwifi_psk_hex: both test vectors; 64 hex is only lowercased" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  [ "$(printf '%s' password | nmwifi_psk_hex IEEE)" = f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e ]
+  [ "$(printf '%s\n' ' pa ss\# ' | nmwifi_psk_hex 'Spiel-Zone äö')" = 823f5252c6346c9ab5be36ba1eea46cd1348a6bae1b941bb85bbe595cf9f528d ]
+  local hex=ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789
+  [ "$(printf '%s' "$hex" | nmwifi_psk_hex Home)" = "${hex,,}" ]
+}
+
+@test "nmwifi_psk_hex: the pass phrase is not in the python3 arguments" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  mkdir -p "$STUBS"
+  local real
+  real=$(command -v python3)
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>"%s/pyargs"\nexec %s "$@"\n' "$T" "$real" >"$STUBS/python3"
+  chmod +x "$STUBS/python3"
+  PATH="$STUBS:$PATH"
+  [ "$(printf '%s' 'secretphrase99' | nmwifi_psk_hex Home)" != "" ]
+  [ -s "$T/pyargs" ]
+  run ! grep -q secretphrase99 "$T/pyargs"
+}
+
+@test "nmwifi_hotspot_psk_ok: 8 to 63 printable ASCII, no 64 hex, no non-ASCII" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  nmwifi_hotspot_psk_ok 'abcdefgh'
+  nmwifi_hotspot_psk_ok ' a b#\c '
+  run ! nmwifi_hotspot_psk_ok 'abcdefg'
+  run ! nmwifi_hotspot_psk_ok "$(printf 'a%.0s' {1..64})"
+  run ! nmwifi_hotspot_psk_ok "$(printf '0%.0s' {1..64})"
+  run ! nmwifi_hotspot_psk_ok 'abcdefgäh'
+}
+
+@test "nmwifi_write: 4 arguments, hex key and autoconnect value" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local k=$(printf 'ab%.0s' {1..32})
+  nmwifi_write "$T/c.nm" 'My Net' "$k" false
+  grep -qx 'autoconnect=false' "$T/c.nm"
+  grep -qx "psk=$k" "$T/c.nm"
+  grep -qx 'ssid=My Net' "$T/c.nm"
+  [ "$(stat -c %a "$T/c.nm")" = 600 ]
+  nmwifi_write "$T/c.nm" 'My Net' "$k" true
+  grep -qx 'autoconnect=true' "$T/c.nm"
+}
+
+@test "nmwifi_hotspot_write: exact values, mode 0600, no temp file" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local k=$(printf 'cd%.0s' {1..32})
+  nmwifi_hotspot_write "$T/h.nm" 'Spiel Zone' "$k" true
+  [ "$(stat -c %a "$T/h.nm")" = 600 ]
+  [ ! -e "$T/h.nm.new" ]
+  local want
+  want="[connection]
+id=emulationstation-hotspot
+type=wifi
+interface-name=wlan0
+autoconnect=true
+
+[wifi]
+mode=ap
+ssid=Spiel Zone
+band=bg
+channel=6
+
+[wifi-security]
+key-mgmt=wpa-psk
+proto=rsn
+pairwise=ccmp
+group=ccmp
+pmf=1
+psk=$k
+
+[ipv4]
+method=shared
+address1=10.42.0.1/24
+
+[ipv6]
+method=disabled"
+  [ "$(cat "$T/h.nm")" = "$want" ]
+  [ "$NMHOTSPOT_FILE" = /etc/NetworkManager/system-connections/emulationstation-hotspot.nmconnection ]
+}
+
+@test "nmwifi_set_autoconnect: only that line changes; missing file is a no-op" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local k=$(printf 'cd%.0s' {1..32})
+  nmwifi_hotspot_write "$T/h.nm" 'H' "$k" true
+  cp "$T/h.nm" "$T/before"
+  nmwifi_set_autoconnect "$T/h.nm" false
+  run diff "$T/before" "$T/h.nm"
+  [[ $output == *"< autoconnect=true"* && $output == *"> autoconnect=false"* ]]
+  [ "$(diff "$T/before" "$T/h.nm" | grep -c '^[<>]')" = 2 ]
+  [ "$(stat -c %a "$T/h.nm")" = 600 ]
+  nmwifi_set_autoconnect "$T/h.nm" true
+  diff "$T/before" "$T/h.nm"
+  nmwifi_set_autoconnect "$T/none.nm" true
+  [ ! -e "$T/none.nm" ]
+}
+
+@test "nmwifi_ssid_read: round trip for odd SSIDs, client and hotspot file" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local k=$(printf 'ab%.0s' {1..32}) s
+  for s in 'My Net' ' spaced ' '123;45' 'a\b' 'Spiel-Zone äö' "$(printf 'x%.0s' {1..32})" 'a=b;c' '  ' $'tab\there'; do
+    nmwifi_write "$T/c.nm" "$s" "$k" true
+    [ "$(nmwifi_ssid_read "$T/c.nm")" = "$(nmwifi_str_to_hex "$s")" ]
+    nmwifi_hotspot_write "$T/h.nm" "$s" "$k" true
+    [ "$(nmwifi_ssid_read "$T/h.nm")" = "$(nmwifi_str_to_hex "$s")" ]
+  done
+  run nmwifi_ssid_read "$T/none.nm"
+  [ "$status" -eq 1 ]
+}
+
+@test "nmwifi_hex_to_str and nmwifi_str_to_hex are byte exact" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  [ "$(nmwifi_str_to_hex 'äö a')" = c3a4c3b62061 ]
+  [ "$(nmwifi_hex_to_str c3a4c3b62061)" = 'äö a' ]
+  [ "$(nmwifi_hex_to_str 5c733b)" = '\s;' ]
+}
+
+@test "nmwifi_mode_get: no files, hotspot true, hotspot false" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local k=$(printf 'ab%.0s' {1..32})
+  [ "$(nmwifi_mode_get "$T/r")" = client ]
+  mkdir -p "$T/r$(dirname "$NMHOTSPOT_FILE")"
+  nmwifi_hotspot_write "$T/r$NMHOTSPOT_FILE" H "$k" true
+  [ "$(nmwifi_mode_get "$T/r")" = hotspot ]
+  nmwifi_hotspot_write "$T/r$NMHOTSPOT_FILE" H "$k" false
+  [ "$(nmwifi_mode_get "$T/r")" = client ]
+}
+
+# --- hotspot (spec 2026-12-17-wifi-hotspot-design.md 4.1, 4.5, 4.7) ----------------------
+
+hs() { echo "$R/etc/NetworkManager/system-connections/emulationstation-hotspot.nmconnection"; }
+auto_of() { grep -x 'autoconnect=.*' "$1"; }
+
+@test "nmwifi_write and nmwifi_hotspot_write refuse a key that is not 64 lowercase hex" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local bad
+  for bad in '' 'password123' "$(printf 'a%.0s' {1..63})" "$(printf 'a%.0s' {1..65})" "$(printf 'A%.0s' {1..64})" "$(printf 'g%.0s' {1..64})"; do
+    run nmwifi_write "$T/c.nm" Home "$bad" true
+    [ "$status" -eq 1 ]
+    run nmwifi_hotspot_write "$T/h.nm" Home "$bad" true
+    [ "$status" -eq 1 ]
+  done
+  [ ! -e "$T/c.nm" ] && [ ! -e "$T/h.nm" ] && [ ! -e "$T/c.nm.new" ] && [ ! -e "$T/h.nm.new" ]
+  nmwifi_write "$T/c.nm" Home "$(printf 'a%.0s' {1..64})" true
+  nmwifi_hotspot_write "$T/h.nm" Home "$(printf '0%.0s' {1..64})" true
+  [ -f "$T/c.nm" ] && [ -f "$T/h.nm" ]
+}
+
+@test "app-15 rpi4: client only -> client autoconnect=true, hex psk, no hotspot file" {
+  net_env WIFI_SSID=Home WIFI_PASSWORD=password123 WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 0 ]
+  [ "$(auto_of "$(nm)")" = autoconnect=true ]
+  grep -qE '^psk=[0-9a-f]{64}$' "$(nm)"
+  [ ! -e "$(hs)" ]
+}
+
+@test "app-15 rpi4: hotspot only with WIFI_MODE=hotspot -> SSID is the host name when empty" {
+  net_env WIFI_MODE=hotspot HOSTNAME=retrobox HOTSPOT_PASSWORD='hotspot pass 1' WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 0 ]
+  [ ! -e "$(nm)" ]
+  [ "$(auto_of "$(hs)")" = autoconnect=true ]
+  grep -qx 'ssid=retrobox' "$(hs)"
+  grep -qx 'mode=ap' "$(hs)"
+  grep -qE '^psk=[0-9a-f]{64}$' "$(hs)"
+  [ "$(stat -c %a "$(hs)")" = 600 ]
+  grep -qx "chown root:root $(hs)" "$CALLS"
+  [[ $output == *"retrobox"* ]]
+}
+
+@test "app-15 rpi4: both profiles -> the autoconnect pair follows WIFI_MODE" {
+  net_env WIFI_SSID=Home WIFI_PASSWORD=password123 HOTSPOT_SSID=Zone HOTSPOT_PASSWORD='hotspot pass 1' WIFI_MODE=client WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 0 ]
+  [ "$(auto_of "$(nm)")" = autoconnect=true ]
+  [ "$(auto_of "$(hs)")" = autoconnect=false ]
+  grep -qx 'ssid=Zone' "$(hs)"
+  net_env WIFI_SSID=Home WIFI_PASSWORD=password123 HOTSPOT_SSID=Zone HOTSPOT_PASSWORD='hotspot pass 1' WIFI_MODE=hotspot WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 0 ]
+  [ "$(auto_of "$(nm)")" = autoconnect=false ]
+  [ "$(auto_of "$(hs)")" = autoconnect=true ]
+}
+
+@test "app-15 rpi4: bad hotspot values stop the build" {
+  net_env WIFI_MODE=hotspot WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  [[ $output == *"HOTSPOT_PASSWORD"* ]]
+  net_env WIFI_MODE=hotspot HOTSPOT_PASSWORD="$(printf 'a%.0s' {1..64})" WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  [[ $output == *"HOTSPOT_PASSWORD"* ]]
+  net_env WIFI_MODE=foo WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  [[ $output == *"WIFI_MODE"* ]]
+  net_env HOTSPOT_PASSWORD=short WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  net_env HOTSPOT_SSID="$(printf 's%.0s' {1..33})" HOTSPOT_PASSWORD='hotspot pass 1' WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  [[ $output == *"HOTSPOT_SSID"* ]]
+  net_env HOTSPOT_PASSWORD='hotspot pass 1' HOSTNAME="$(printf 'h%.0s' {1..33})" WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  [[ $output == *"The host name is too long for the hotspot name. Set HOTSPOT_SSID."* ]]
+  [[ $output != *"HOTSPOT_SSID is longer"* ]]
+  net_env HOTSPOT_SSID=Zone WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 1 ]
+  [ ! -e "$(hs)" ] && [ ! -e "$(nm)" ]
+}
+
+@test "app-15 rpi4: apt-get update, then dnsmasq-base without recommends" {
+  net_env WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '/^apt-get/p' "$CALLS" | sed -n 1p)" = "apt-get update" ]
+  [ "$(sed -n '/^apt-get/p' "$CALLS" | sed -n 2p)" = "apt-get install -y --no-install-recommends dnsmasq-base" ]
+}
+
+@test "app-15 vm: the hotspot keys are logged as ignored, nothing is written or installed" {
+  net_env WIFI_MODE=hotspot HOTSPOT_SSID=Zone HOTSPOT_PASSWORD='hotspot pass 1' WIFI_COUNTRY=
+  KIND=vm run_net
+  [ "$status" -eq 0 ]
+  [[ $output == *"WIFI_MODE is only used on the Raspberry Pi, ignored"* ]]
+  [[ $output == *"HOTSPOT_SSID is only used on the Raspberry Pi, ignored"* ]]
+  [[ $output == *"HOTSPOT_PASSWORD is only used on the Raspberry Pi, ignored"* ]]
+  [[ $output != *"hotspot pass 1"* ]]
+  [ ! -e "$(hs)" ]
+  run ! grep -q dnsmasq "$CALLS"
+  net_env WIFI_COUNTRY=
+  KIND=vm run_net
+  [[ $output != *"ignored"* ]]
+}
+
+@test "app-15 rpi4: no written file or output contains a pass phrase" {
+  net_env WIFI_SSID=Home WIFI_PASSWORD='client pass 77' HOTSPOT_PASSWORD='hotspot pass 1' WIFI_MODE=hotspot WIFI_COUNTRY=
+  run_net
+  [ "$status" -eq 0 ]
+  [[ $output != *"client pass 77"* && $output != *"hotspot pass 1"* ]]
+  run grep -rF -e 'client pass 77' -e 'hotspot pass 1' "$R" "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "nmwifi_ssid_value: SSID bytes that are not UTF-8 become a byte list; UTF-8 stays text" {
+  . "$ROOT/overlay/usr/local/lib/emulationstation/nmwifi.sh"
+  local f="$BATS_TEST_TMPDIR/c.nmconnection" key
+  key=$(printf 'a%.0s' {1..64})
+  nmwifi_write "$f" "$(nmwifi_hex_to_str ff41)" "$key" true
+  grep -qx 'ssid=255;65;' "$f"
+  [ "$(nmwifi_ssid_read "$f")" = ff41 ]
+  nmwifi_hotspot_write "$f" "$(nmwifi_hex_to_str 636166e9)" "$key" true
+  grep -qx 'ssid=99;97;102;233;' "$f"
+  [ "$(nmwifi_ssid_read "$f")" = 636166e9 ]
+  nmwifi_write "$f" 'Spiel-Zone äö' "$key" true
+  grep -qx 'ssid=Spiel-Zone äö' "$f"
+  [ "$(nmwifi_ssid_read "$f")" = "$(nmwifi_str_to_hex 'Spiel-Zone äö')" ]
+  nmwifi_write "$f" '12;3' "$key" true
+  grep -qx 'ssid=49;50;59;51;' "$f"
 }

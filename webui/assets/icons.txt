@@ -30,3 +30,4 @@ chevron-left
 arrow-up-right
 external-link
 loader-circle
+wifi

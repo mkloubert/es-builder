@@ -108,6 +108,39 @@ editor, so the file has CRLF line ends. Set host name, Wi-Fi, time zone, keyboar
 - [ ] No avahi, cups, rpcbind or exim listens (`ss -tulpn`).
 - [ ] The VM also: `ss -l --vsock` shows no listener (no vsock on port 22).
 
+### Wi-Fi hotspot (Pi 4)
+
+Set `WIFI_MODE=hotspot`, `HOTSPOT_SSID` and `HOTSPOT_PASSWORD` (build.conf or
+`emulationstation.txt`), or use the web UI page "Network".
+
+- [ ] The hotspot is visible on a phone and joining with the password works. A wrong password is
+  refused.
+- [ ] The phone gets an address `10.42.0.x` by DHCP.
+- [ ] `https://10.42.0.1:11944` opens the web UI (no certificate warning if the CA is trusted and
+  the image was built with `./build.sh rpi4`). `ssh -p 11911 emulationstation@10.42.0.1` works.
+- [ ] No internet over the hotspot: the phone cannot reach the internet through the Pi, even with
+  Ethernet plugged in. `nft list ruleset` shows `forward` with `policy drop`.
+- [ ] TCP scan (`nmap -p 1-65535 10.42.0.1`) from a hotspot client: only 11911 and 11944, plus 53
+  from the hotspot network.
+- [ ] UDP scan (`nmap -sU -p 53,67 10.42.0.1`) from a hotspot client: open. The same scan against
+  the Ethernet address from the LAN side: closed or filtered.
+- [ ] Switch client to hotspot and back in the web UI (page "Network"). The connection drops, then
+  the chosen mode is active after about 3 seconds. The page that follows the save is shown before
+  the connection drops, also when you save over the hotspot itself.
+- [ ] After a reboot the Pi is in the same mode (the mode is only the two `autoconnect` values).
+- [ ] Saving twice within 3 seconds gives no error, and the last settings become active.
+- [ ] A hotspot name with spaces at the ends, umlauts or emoji works, and the page shows it
+  unchanged. A name that is not valid UTF-8 (set in a keyfile) also works.
+- [ ] `systemd-run --wait` passes the exit codes of `wifi-apply` back: wrong input in the web UI
+  (for example a bad password length forced past the form) shows the error text, not "saved".
+- [ ] PMF: with `pmf=1` the hotspot starts and phones join. Then try `pmf=2` (optional) in the
+  keyfile. If it works, change the value in the code.
+- [ ] NetworkManager starts the shared mode with `firewall-backend=none` (see
+  `/etc/NetworkManager/conf.d/emulationstation.conf`), `journalctl -u NetworkManager` shows no
+  firewall error, and nothing is forwarded. If NM refuses shared mode, use `nftables` as backend
+  and check again that `forward` drops.
+- [ ] `grep -r psk= /etc/NetworkManager/system-connections/` shows only 64-digit hex keys.
+
 ## 5. Web UI
 
 Open `https://<device>:11944` after you imported the CA (see README.md). The browser must show no

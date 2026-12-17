@@ -46,6 +46,20 @@
 #WIFI_SSID=MyNetwork
 #WIFI_PASSWORD=my wifi password
 
+# Wi-Fi mode, Raspberry Pi only: "client" joins the network above, "hotspot" opens
+# the Pi's own Wi-Fi network (the Pi is then at 10.42.0.1). The mode needs its setting:
+# WIFI_SSID and WIFI_PASSWORD for "client", HOTSPOT_PASSWORD for "hotspot".
+# If the line is not in the file, the mode stays as it is.
+# To leave hotspot mode, also set WIFI_MODE=client.
+#WIFI_MODE=client
+
+# Hotspot, Raspberry Pi only. The password has 8 to 63 ASCII characters. Without
+# HOTSPOT_SSID the SSID stays as it is (the host name if there is none yet).
+# To change the SSID, set HOTSPOT_PASSWORD too. "HOTSPOT_SSID=" with an empty value
+# removes the hotspot setting.
+#HOTSPOT_SSID=EmuStation
+#HOTSPOT_PASSWORD=my hotspot password
+
 # Wi-Fi country, two capital letters (for example DE, US, GB). Raspberry Pi only.
 # It sets the Wi-Fi channels of your country. Without it, Wi-Fi uses fewer, safe channels.
 # Set it together with the Wi-Fi lines above. If it is missing, the country from the

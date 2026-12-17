@@ -45,7 +45,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # Values the app scripts may need (all CFG_* keys without the upstream pins and image URLs).
 APP_ENV_KEYS="USER_PASSWORD USER_SSH_PUBKEY WEB_USER WEB_PASSWORD SCREENSCRAPER_USER \
 SCREENSCRAPER_PASSWORD HOSTNAME LOCALE TIMEZONE KEYMAP WIFI_SSID WIFI_PASSWORD WIFI_COUNTRY \
-TLS_EXTRA_SANS SOURCE_URL ES_AUTOSTART WEBUI_UPDATE_URL"
+WIFI_MODE HOTSPOT_SSID HOTSPOT_PASSWORD TLS_EXTRA_SANS SOURCE_URL ES_AUTOSTART WEBUI_UPDATE_URL"
 
 # app_write_env <file> : KEY="VALUE" lines, mode 0600 from the start. Values are always
 # quoted: config_load removes exactly one pair of quotes, so a value that itself starts and
@@ -177,7 +177,7 @@ app_stage_webui_custom() {
   done
 }
 
-# app_build_web_and_tls <arch> : runs on the build host (builder container) after the overlay is
+# app_build_web_and_tls <arch> [kind] : runs on the build host (builder container) after the overlay is
 # copied and before the chroot scripts.
 #  - builds the web binary for <arch> (arm64|amd64) with webui/scripts/build.sh (from a temporary
 #    copy of webui/, see app_build_web) into
@@ -219,8 +219,19 @@ app_build_web() {
   rm -rf "${src:?}"
 }
 
+# app_tls_sans <kind> <extra-sans> : the extra SANs for the web UI certificate. On rpi4 the hotspot
+# address 10.42.0.1 is always added (spec 2026-12-17-wifi-hotspot-design.md 4.6), so a browser that
+# trusts our CA shows no warning on the hotspot.
+app_tls_sans() {
+  local kind=${1:?} sans=${2-}
+  if [ "$kind" = rpi4 ]; then
+    sans="${sans:+$sans,}10.42.0.1"
+  fi
+  printf '%s' "$sans"
+}
+
 app_build_web_and_tls() {
-  local arch=${1:?} tmp="${OUT_TMP:-$ROOT/out/tmp}" tlsdir tls_tmp
+  local arch=${1:?} kind=${2:-} tmp="${OUT_TMP:-$ROOT/out/tmp}" tlsdir tls_tmp
   local etc="${TARGET_MNT:?}/etc/emulationstation-web"
   mkdir -p "$tmp" "$ROOT/out"
   log_info "Building the web service for $arch"
@@ -231,7 +242,7 @@ app_build_web_and_tls() {
   tls_tmp=$(mktemp -d "$tmp/tls.XXXXXX")
   tlsdir="$tls_tmp/out"
   cleanup_push rm -rf "$tls_tmp"
-  tls_issue_server "$ROOT/secrets" "$tlsdir" "${CFG_HOSTNAME:?}" "${CFG_TLS_EXTRA_SANS:-}"
+  tls_issue_server "$ROOT/secrets" "$tlsdir" "${CFG_HOSTNAME:?}" "$(app_tls_sans "$kind" "${CFG_TLS_EXTRA_SANS:-}")"
   install -d -m 0750 -o root -g root "$etc" "$etc/tls"
   install -m 0600 -o root -g root "$tlsdir/server.key" "$etc/tls/server.key"
   install -m 0644 -o root -g root "$tlsdir/server.crt" "$etc/tls/server.crt"
@@ -271,7 +282,7 @@ main() {
   log_info "Copying overlay/"
   app_copy_overlay "$ROOT/overlay" "$TARGET_MNT"
   app_stage_provision "$TARGET_MNT" "$kind"
-  app_build_web_and_tls "$arch"
+  app_build_web_and_tls "$arch" "$kind"
 
   local scripts=()
   shopt -s nullglob

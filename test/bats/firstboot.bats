@@ -246,7 +246,7 @@ STUB
   run_fb
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$(nm_file)")" = 600 ]
-  [ "$(glib_value "$(nm_file)" psk)" = 'a"b$(reboot)`reboot`' ]
+  [ "$(glib_value "$(nm_file)" psk)" = c397830ac589b2134efe3448eb9ff43e54cdb0c83a22d7d401f33ce05bbf6b72 ]
   [ "$(glib_value "$(nm_file)" ssid)" = Home ]
   no grep -q '^reboot' "$CALLS"
   grep -qx 'id=emulationstation-wifi' "$(nm_file)"
@@ -262,7 +262,7 @@ STUB
   run_fb
   [ "$status" -eq 0 ]
   [ "$(glib_value "$(nm_file)" ssid)" = ' lead;x#y\ ' ]
-  [ "$(glib_value "$(nm_file)" psk)" = '  p;a#s\s\\ w  ' ]
+  [ "$(glib_value "$(nm_file)" psk)" = 93df457758281969a3791ec3ca650affbda61c6828685850610153fe763aff49 ]
   # no raw leading or trailing space in the file (GLib would strip it)
   no grep -qE '^(ssid|psk)=( |.* $)' "$(nm_file)"
 }
@@ -319,7 +319,7 @@ STUB
   [ "$status" -eq 0 ]
   [ "$(cat "$FR/etc/hostname")" = crlf-box ]
   [ "$(glib_value "$(nm_file)" ssid)" = Home ]
-  [ "$(glib_value "$(nm_file)" psk)" = password123 ]
+  [ "$(glib_value "$(nm_file)" psk)" = ae318f8f8078eb77fd4d4be74122a42c99ccf775b3dca860c5db254fc3dcb767 ]
 }
 
 @test "firstboot: spaces around the key are removed; a pair of quotes around the value is removed" {
@@ -713,4 +713,212 @@ STUB
   [ "$status" -eq 0 ]
   [ "$(cat "$FR/etc/hostname")" = fromconf ]
   grep -q '^growpart' "$CALLS"
+}
+
+# --- Wi-Fi hotspot (spec 2026-12-17-wifi-hotspot-design.md) -------------------------------
+
+hs_file() { echo "$FR/etc/NetworkManager/system-connections/emulationstation-hotspot.nmconnection"; }
+
+# auto <file> : the autoconnect value of a profile
+auto() { grep -m1 '^autoconnect=' "$1" | cut -d= -f2; }
+
+@test "firstboot hotspot: Wi-Fi keeps the current mode (hotspot stays on, client is written off)" {
+  put_file 'HOTSPOT_PASSWORD=hotspot pass\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  # make the hotspot the current mode
+  sed -i 's/^autoconnect=.*/autoconnect=true/' "$(hs_file)"
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ "$(auto "$(nm_file)")" = false ]
+  [ "$(auto "$(hs_file)")" = true ]
+  grep -qE '^psk=[0-9a-f]{64}$' "$(nm_file)"
+}
+
+@test "firstboot hotspot: Wi-Fi in client mode is autoconnect true" {
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\n'
+  run_fb
+  [ "$(auto "$(nm_file)")" = true ]
+}
+
+@test "firstboot hotspot: password alone without a profile uses the host name as SSID" {
+  put_file 'HOSTNAME=pibox\nHOTSPOT_PASSWORD=hotspot pass\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ "$(glib_value "$(hs_file)" ssid)" = pibox ]
+  [ "$(stat -c %a "$(hs_file)")" = 600 ]
+  [ "$(auto "$(hs_file)")" = false ]
+  no grep -q 'hotspot pass' "$(hs_file)"
+  grep -qE '^psk=[0-9a-f]{64}$' "$(hs_file)"
+  grep -qx 'mode=ap' "$(hs_file)"
+}
+
+@test "firstboot hotspot: password alone with a profile keeps the SSID and sets a new key" {
+  put_file 'HOTSPOT_SSID= Spiel;Zone äö\nHOTSPOT_PASSWORD=hotspot pass\n'
+  run_fb
+  old=$(grep '^psk=' "$(hs_file)")
+  put_file 'HOTSPOT_PASSWORD=other pass 123\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ "$(glib_value "$(hs_file)" ssid)" = ' Spiel;Zone äö' ]
+  [ "$(grep '^psk=' "$(hs_file)")" != "$old" ]
+}
+
+@test "firstboot hotspot: SSID and password write the profile with the right key" {
+  put_file 'HOTSPOT_SSID=IEEE\nHOTSPOT_PASSWORD=password\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ "$(glib_value "$(hs_file)" psk)" = f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e ]
+}
+
+@test "firstboot hotspot: SSID alone is skipped and the file stays unchanged" {
+  put_file 'HOTSPOT_PASSWORD=hotspot pass\n'
+  run_fb
+  before=$(cat "$(hs_file)")
+  put_file 'HOTSPOT_SSID=NewName\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [[ $output == *"HOTSPOT_PASSWORD is needed to change the SSID"* ]]
+  [ "$(cat "$(hs_file)")" = "$before" ]
+  grep -q 'NOT APPLIED: HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
+}
+
+@test "firstboot hotspot: an empty HOTSPOT_SSID removes the profile and turns the client on" {
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\nHOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=hotspot\n'
+  run_fb
+  [ "$(auto "$(nm_file)")" = false ]
+  put_file 'HOTSPOT_SSID=\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(hs_file)" ]
+  [ "$(auto "$(nm_file)")" = true ]
+}
+
+@test "firstboot hotspot: an empty WIFI_SSID removes the client file and switches to hotspot mode" {
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\nHOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=client\n'
+  run_fb
+  [ "$(auto "$(nm_file)")" = true ]
+  [ "$(auto "$(hs_file)")" = false ]
+  put_file 'WIFI_SSID=\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(nm_file)" ]
+  [ "$(auto "$(hs_file)")" = true ]
+  [[ $output == *"Wi-Fi setting removed, switched to hotspot mode"* ]]
+}
+
+@test "firstboot hotspot: an empty WIFI_SSID without a hotspot profile only removes the client file" {
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\n'
+  run_fb
+  put_file 'WIFI_SSID=\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(nm_file)" ]
+  [[ $output == *"Wi-Fi setting removed"* ]]
+  [[ $output != *"hotspot mode"* ]]
+}
+
+@test "firstboot hotspot: an empty HOTSPOT_SSID with a HOTSPOT_PASSWORD ignores the password" {
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\nHOTSPOT_PASSWORD=hotspot pass\n'
+  run_fb
+  put_file 'HOTSPOT_SSID=\nHOTSPOT_PASSWORD=other hotspot pass\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(hs_file)" ]
+  grep -q 'NOT APPLIED: HOTSPOT_PASSWORD' "$BOOT/emulationstation.txt.applied"
+}
+
+@test "firstboot hotspot: the set-HOTSPOT_SSID hint is only for the host-name fallback" {
+  put_file "HOSTNAME=$(printf 'h%.0s' {1..33})\nHOTSPOT_PASSWORD=hotspot pass\n"
+  run_fb
+  put_file "HOTSPOT_SSID=$(printf 's%.0s' {1..33})\nHOTSPOT_PASSWORD=hotspot pass\n"
+  run_fb
+  grep -q 'NOT APPLIED: HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
+  ! grep -q 'set HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
+}
+
+@test "firstboot hotspot: a bad hotspot password is skipped; the other keys still apply" {
+  put_file 'HOTSPOT_PASSWORD=short\nTIMEZONE=Europe/Berlin\nHOSTNAME=newone\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(hs_file)" ]
+  [[ $output == *"HOTSPOT_PASSWORD"* ]]
+  [ "$(cat "$FR/etc/hostname")" = newone ]
+  [ -L "$FR/etc/localtime" ]
+  put_file 'HOTSPOT_PASSWORD=ümlaut password\n'
+  run_fb
+  [ ! -e "$(hs_file)" ]
+  put_file "HOTSPOT_PASSWORD=$(printf 'a%.0s' {1..64})\n"
+  run_fb
+  [ ! -e "$(hs_file)" ]
+}
+
+@test "firstboot hotspot: a host name over 32 bytes cannot be the SSID" {
+  put_file "HOSTNAME=$(printf 'h%.0s' {1..40})\nHOTSPOT_PASSWORD=hotspot pass\n"
+  run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(hs_file)" ]
+  [[ $output == *"HOTSPOT_SSID"* ]]
+}
+
+@test "firstboot hotspot: WIFI_MODE switches both autoconnect values" {
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\nHOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=hotspot\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [ "$(auto "$(nm_file)")" = false ]
+  [ "$(auto "$(hs_file)")" = true ]
+  put_file 'WIFI_MODE=client\n'
+  run_fb
+  [ "$(auto "$(nm_file)")" = true ]
+  [ "$(auto "$(hs_file)")" = false ]
+}
+
+@test "firstboot hotspot: WIFI_MODE is refused when its profile is missing, or unknown" {
+  put_file 'WIFI_MODE=hotspot\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [[ $output == *"WIFI_MODE"* ]]
+  put_file 'HOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=client\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [[ $output == *"WIFI_MODE"* ]]
+  [ "$(auto "$(hs_file)")" = false ]
+  put_file 'WIFI_SSID=Home\nWIFI_PASSWORD=password123\nWIFI_MODE=foo\n'
+  run_fb
+  [ "$status" -eq 0 ]
+  [[ $output == *"WIFI_MODE"* ]]
+  [ "$(auto "$(nm_file)")" = true ]
+}
+
+@test "firstboot hotspot: WIFI_MODE and HOTSPOT_PASSWORD in one file give a hotspot with the new key" {
+  put_file 'HOTSPOT_SSID=Zone\nHOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=hotspot\n'
+  run_fb
+  [ "$(auto "$(hs_file)")" = true ]
+}
+
+@test "firstboot hotspot: .applied masks HOTSPOT_PASSWORD" {
+  put_file 'HOTSPOT_SSID=Zone\nHOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=client\n'
+  run_fb
+  grep -qx 'HOTSPOT_PASSWORD=\*\*\*' "$BOOT/emulationstation.txt.applied"
+  no grep -q 'hotspot pass' "$BOOT/emulationstation.txt.applied"
+  no grep -rq 'hotspot pass' "$T/calls" "$FR/etc/NetworkManager"
+}
+
+@test "firstboot hotspot: the vm skips the three keys" {
+  KIND=vm
+  put_file 'HOTSPOT_SSID=Zone\nHOTSPOT_PASSWORD=hotspot pass\nWIFI_MODE=hotspot\n'
+  KIND=vm run_fb
+  [ "$status" -eq 0 ]
+  [ ! -e "$(hs_file)" ]
+  [[ $output == *"only on the Raspberry Pi"* ]]
+  grep -q 'NOT APPLIED: WIFI_MODE' "$BOOT/emulationstation.txt.applied"
+  grep -q 'NOT APPLIED: HOTSPOT_SSID' "$BOOT/emulationstation.txt.applied"
+  grep -q 'NOT APPLIED: HOTSPOT_PASSWORD' "$BOOT/emulationstation.txt.applied"
+}
+
+@test "firstboot hotspot: the example file lists the three keys" {
+  grep -q '^#WIFI_MODE=' "$REPO/overlay/boot-template/emulationstation.txt.example"
+  grep -q '^#HOTSPOT_SSID=' "$REPO/overlay/boot-template/emulationstation.txt.example"
+  grep -q '^#HOTSPOT_PASSWORD=' "$REPO/overlay/boot-template/emulationstation.txt.example"
 }

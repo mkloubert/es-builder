@@ -60,7 +60,16 @@ nft_conf_ok() {
   [ -f "$f" ] &&
     grep -qE '^[[:space:]]*tcp dport \{ 11911, 11944 \} accept[[:space:]]*$' "$f" &&
     grep -qE 'hook input priority filter; policy drop;' "$f" &&
-    [ "$(grep -c 'dport' "$f")" -eq 1 ]
+    [ "$(grep -c 'dport' "$f")" -eq 3 ]
+}
+# nft_hotspot_ok : the two hotspot lines (spec 2026-12-17-wifi-hotspot-design.md 4.4), in the input
+# chain, and the forward chain still drops
+nft_hotspot_ok() {
+  local f=$R/etc/nftables.conf
+  [ -f "$f" ] &&
+    grep -qE '^[[:space:]]*iifname "wlan0" udp sport 68 udp dport 67 accept[[:space:]]*$' "$f" &&
+    grep -qE '^[[:space:]]*iifname "wlan0" ip saddr 10\.42\.0\.0/24 meta l4proto \{ tcp, udp \} th dport 53 accept[[:space:]]*$' "$f" &&
+    grep -qE 'hook forward priority filter; policy drop;' "$f"
 }
 es_theme_ok() {
   local dir
@@ -132,6 +141,13 @@ webui_install_ok() {
   local f=$R/usr/local/lib/emulationstation/webui-install
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || return 1
   [ "$(id -u)" -ne 0 ] || [ "$(stat -c %u "$f")" = 0 ]
+}
+# wifi_apply_ok : the Wi-Fi root script is a root file with mode 0755 (spec
+# 2026-12-17-wifi-hotspot-design.md 4.9). The owner is checked when the check runs as root.
+wifi_apply_ok() {
+  local f=$R/usr/local/lib/emulationstation/wifi-apply
+  [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || return 1
+  [ "$(id -u)" -ne 0 ] || [ "$(stat -c %u:%g "$f")" = 0:0 ]
 }
 # webui_version_ok : "emulationstation-web version" prints x.y.z. The binary runs only if it fits the
 # CPU of this host; for a foreign CPU the caller prints a SKIP line (see webui_version_runnable).
@@ -259,6 +275,9 @@ checks_security() {
   check "sshd drop-in: PubkeyAuthentication yes" sshd_line "PubkeyAuthentication yes"
   check "sshd drop-in: MaxAuthTries 5" sshd_line "MaxAuthTries 5"
   check "nftables.conf: policy drop, only tcp 11911 and 11944" nft_conf_ok
+  check "nftables.conf: DHCP and DNS lines for the hotspot" nft_hotspot_ok
+  check "wifi-apply: root file, mode 755" wifi_apply_ok
+  check "NetworkManager drop-in: firewall-backend=none" has_line etc/NetworkManager/conf.d/emulationstation.conf firewall-backend=none
   check "fail2ban: backend systemd" ini_is "$R/etc/fail2ban/jail.d/emulationstation.conf" DEFAULT backend systemd
   check "fail2ban: banaction nftables-multiport" ini_is "$R/etc/fail2ban/jail.d/emulationstation.conf" DEFAULT banaction nftables-multiport
   check "fail2ban jail sshd (11911, 5 tries, 1h, 1h)" jail_ok sshd 11911 sshd

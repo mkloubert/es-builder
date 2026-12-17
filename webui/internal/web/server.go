@@ -152,6 +152,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.systemRoutes(mux)
 	s.updateRoutes(mux)
 	s.settingsRoutes(mux)
+	s.networkRoutes(mux)
 }
 
 func tlsConfig() *tls.Config { return &tls.Config{MinVersion: tls.VersionTLS12} }

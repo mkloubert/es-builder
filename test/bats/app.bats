@@ -218,6 +218,7 @@ EOF2
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$r/etc/sudoers.d/emulationstation")" = 440 ]
   [ "$(stat -c %a "$r/usr/local/lib/emulationstation/priv")" = 755 ]
+  [ "$(stat -c %a "$r/usr/local/lib/emulationstation/wifi-apply")" = 755 ]
   [ "$(stat -c %a "$r/etc/nftables.conf")" = 644 ]
   grep -q 'chown root:root .*/etc/sudoers.d/emulationstation' "$CALLS"
   grep -qx 'systemctl enable ssh.service' "$CALLS"
@@ -633,4 +634,31 @@ mk_tag_repo() {
   git -C "$r" checkout -q -
   run app_web_version "$r"
   [ "$output" = "0.1.2" ]
+}
+
+@test "app_tls_sans: rpi4 adds IP:10.42.0.1 to the extra SANs, vm does not" {
+  load_step
+  [ "$(app_tls_sans rpi4 '')" = "10.42.0.1" ]
+  [ "$(app_tls_sans rpi4 'box.lan,192.168.1.5')" = "box.lan,192.168.1.5,10.42.0.1" ]
+  [ "$(app_tls_sans vm '')" = "" ]
+  [ "$(app_tls_sans vm 'box.lan')" = "box.lan" ]
+}
+
+@test "app_tls_sans: the certificate of rpi4 has IP:10.42.0.1, the one of vm has not" {
+  command -v openssl >/dev/null || skip "openssl is missing"
+  load_step
+  # shellcheck source=/dev/null
+  . "$ROOT/builder/lib/tls.sh"
+  local ca="$BATS_TEST_TMPDIR/ca" out="$BATS_TEST_TMPDIR/out" k t
+  tls_ensure_ca "$ca"
+  for k in rpi4 vm; do
+    tls_issue_server "$ca" "$out-$k" emulationstation "$(app_tls_sans "$k" 'box.lan')"
+    t=$(openssl x509 -in "$out-$k/server.crt" -noout -text)
+    if [ "$k" = rpi4 ]; then
+      [[ $t == *"IP Address:10.42.0.1"* ]]
+    else
+      [[ $t != *"IP Address:10.42.0.1"* ]]
+    fi
+    [[ $t == *"DNS:box.lan"* ]]
+  done
 }

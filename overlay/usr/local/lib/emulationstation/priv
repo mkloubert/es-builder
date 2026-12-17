@@ -18,10 +18,11 @@
 # Root helper for the web UI. Called as: sudo -n /usr/local/lib/emulationstation/priv <cmd> [arg]
 # Commands: reboot, poweroff, apt-update, apt-upgrade, f2b-list, f2b-unban <ip>, journal <unit>,
 # usb-list, usb-mount <device>, usb-umount, cpu-set <max|1200|1000|800|600>, cpu-apply,
-# cpu-throttled, webui-install <x.y.z>.
+# cpu-throttled, webui-install <x.y.z>, wifi-show, wifi-set (the Wi-Fi lines come on stdin).
 # Exit codes: 2 = usage error or invalid argument; 3 = the USB devices could not be read (usb-list,
-# usb-mount) or the throttle state could not be read (cpu-throttled); other codes come from the
-# command that ran. webui-install also uses 1 when the install unit is busy or cannot start.
+# usb-mount), the throttle state could not be read (cpu-throttled) or a Wi-Fi keyfile could not be
+# read (wifi-show); other codes come from the command that ran. webui-install also uses 1 when the
+# install unit is busy or cannot start.
 #
 # Deviation from the project shebang rule (#!/usr/bin/env bash): this script runs as root, so it
 # uses the fixed path /bin/bash and does not look up bash through PATH.
@@ -36,7 +37,7 @@ export PATH
 
 usage() {
   printf 'priv: %s\n' "$1" >&2
-  printf 'Usage: priv reboot|poweroff|apt-update|apt-upgrade|f2b-list|f2b-unban <ip>|journal <unit>|usb-list|usb-mount <device>|usb-umount|cpu-set <max|1200|1000|800|600>|cpu-apply|cpu-throttled|webui-install <version>\n' >&2
+  printf 'Usage: priv reboot|poweroff|apt-update|apt-upgrade|f2b-list|f2b-unban <ip>|journal <unit>|usb-list|usb-mount <device>|usb-umount|cpu-set <max|1200|1000|800|600>|cpu-apply|cpu-throttled|webui-install <version>|wifi-show|wifi-set\n' >&2
   exit 2
 }
 
@@ -255,6 +256,39 @@ wi_source_ok() {
   [[ $size =~ ^[0-9]{1,12}$ ]] && [ "$size" -le "$WI_MAX_BYTES" ]
 }
 
+# Wi-Fi client and hotspot (spec 2026-12-17-wifi-hotspot-design.md 4.9). The shared helper is
+# sourced from its fixed root path (root:root 0644, the web user cannot change it). Tests may move
+# the helper (PRIV_TEST_NMWIFI), the root of the keyfiles (PRIV_TEST_ROOT) and /sys/class/net
+# (PRIV_TEST_SYS_NET), but only when not running as root.
+NMWIFI_LIB=/usr/local/lib/emulationstation/nmwifi.sh
+WIFI_ROOT=
+WIFI_SYS_NET=/sys/class/net
+if [ "$EUID" -ne 0 ]; then
+  if [ -n "${PRIV_TEST_NMWIFI:-}" ]; then NMWIFI_LIB=$PRIV_TEST_NMWIFI; fi
+  if [ -n "${PRIV_TEST_ROOT:-}" ]; then WIFI_ROOT=$PRIV_TEST_ROOT; fi
+  if [ -n "${PRIV_TEST_SYS_NET:-}" ]; then WIFI_SYS_NET=$PRIV_TEST_SYS_NET; fi
+fi
+
+# wifi_load : sources the shared Wi-Fi helper (nmwifi.sh)
+wifi_load() {
+  # shellcheck source=overlay/usr/local/lib/emulationstation/nmwifi.sh
+  . "$NMWIFI_LIB"
+}
+
+# wifi_device : the device has a Wi-Fi interface wlan0
+wifi_device() { [ -e "$WIFI_SYS_NET/wlan0/wireless" ]; }
+
+# wifi_ssid_hex <file> : prints the SSID of a keyfile as hex, or nothing when the file is missing.
+# A file that is there but cannot be read (or has no SSID) ends the command with exit 3.
+wifi_ssid_hex() {
+  local f=$1
+  [ -e "$f" ] || [ -L "$f" ] || return 0
+  if [ ! -r "$f" ] || ! nmwifi_ssid_read "$f" 2>/dev/null; then
+    printf 'priv: could not read a Wi-Fi connection file\n' >&2
+    exit 3
+  fi
+}
+
 [ $# -ge 1 ] || usage "missing command"
 cmd=$1
 shift
@@ -422,6 +456,30 @@ case "$cmd" in
     mv -f -- "$WI_INSTALL/new.tmp" "$WI_INSTALL/new" || exit 1
     systemd-run --unit=emulationstation-webui-install --collect --no-block \
       /usr/local/lib/emulationstation/webui-install "$1" || exit 1
+    ;;
+  # Never prints a key. The SSIDs are hex, so any byte is safe in the output.
+  wifi-show)
+    no_args "$@"
+    wifi_load
+    wifi_dev=no
+    if wifi_device; then wifi_dev=yes; fi
+    client_hex=$(wifi_ssid_hex "$WIFI_ROOT$NMWIFI_FILE") || exit 3
+    hotspot_hex=$(wifi_ssid_hex "$WIFI_ROOT$NMHOTSPOT_FILE") || exit 3
+    printf 'WIFI_DEVICE=%s\nMODE=%s\nCLIENT_SSID_HEX=%s\nHOTSPOT_SSID_HEX=%s\nHOTSPOT_ADDRESS=10.42.0.1\n' \
+      "$wifi_dev" "$(nmwifi_mode_get "$WIFI_ROOT")" "$client_hex" "$hotspot_hex"
+    ;;
+  # The lines come on stdin, so no key shows up in the process list. /etc is read-only in the
+  # namespace of the web service, so the checked lines go to wifi-apply in its own unit (it checks
+  # them again). The unit's exit code is passed on.
+  wifi-set)
+    no_args "$@"
+    wifi_load
+    wifi_device || usage "this device has no Wi-Fi"
+    nmwifi_check_set_input "$WIFI_ROOT" || usage "invalid Wi-Fi settings"
+    rc=0
+    nmwifi_set_lines | systemd-run --wait --pipe --collect --quiet -- \
+      /usr/local/lib/emulationstation/wifi-apply write || rc=$?
+    exit "$rc"
     ;;
   *) usage "unknown command" ;;
 esac

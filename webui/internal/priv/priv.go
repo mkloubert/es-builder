@@ -67,11 +67,22 @@ func (c *capWriter) Write(p []byte) (int, error) {
 }
 
 // Run executes the command; on failure the error includes captured stderr.
-func (ExecRunner) Run(ctx context.Context, stdout io.Writer, name string, args ...string) error {
+func (e ExecRunner) Run(ctx context.Context, stdout io.Writer, name string, args ...string) error {
+	return e.RunStdin(ctx, nil, stdout, name, args...)
+}
+
+// StdinRunner is a Runner that can also feed the command's stdin.
+type StdinRunner interface {
+	RunStdin(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) error
+}
+
+// RunStdin is like Run, with stdin (nil means no input).
+func (ExecRunner) RunStdin(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) error {
 	if stdout == nil {
 		stdout = io.Discard
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.WaitDelay = 10 * time.Second
 	se := &capWriter{max: stderrCap}
@@ -195,4 +206,32 @@ func ReadESLog(home string) (string, error) {
 		return s, nil
 	}
 	return strings.Join(lines[len(lines)-500:], "\n") + "\n", nil
+}
+
+// ErrNoStdin means the runner cannot send stdin to the helper.
+var ErrNoStdin = errors.New("priv: runner has no stdin support")
+
+// WifiShow returns the raw output of "priv wifi-show".
+func (p Priv) WifiShow(ctx context.Context) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := p.run(ctx, &buf, "wifi-show"); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WifiSet sends the five input lines to "priv wifi-set" on stdin.
+func (p Priv) WifiSet(ctx context.Context, input []byte) error {
+	sr, ok := p.R.(StdinRunner)
+	if !ok {
+		return ErrNoStdin
+	}
+	return sr.RunStdin(ctx, bytes.NewReader(input), nil, "sudo", "-n", p.Helper, "wifi-set")
+}
+
+// IsUsage reports whether the helper exited with code 2 (bad input, or an
+// old helper that does not know the command).
+func IsUsage(err error) bool {
+	var ec interface{ ExitCode() int }
+	return err != nil && errors.As(err, &ec) && ec.ExitCode() == 2
 }

@@ -15,11 +15,12 @@ What you get:
 
 - EmulationStation with the EpicNoir theme, and emulators for many systems (NES to Dreamcast, arcade, home computers, DOS).
 - A web UI at `https://<device>:11944` to upload ROMs, rename and scrape games, set up controllers,
-  pair Bluetooth pads, restart or stop EmulationStation, and update the system.
+  pair Bluetooth pads, restart or stop EmulationStation, change the Wi-Fi or open a hotspot (Pi
+  only, page "Network"), and update the system.
 - Shell tools for SSH sessions: `mc` (Midnight Commander) and `net-tools` (`ifconfig`, `netstat`).
   The sbin folders are at the end of `PATH`, so `ifconfig` works without the full path.
-- SSH on port `11911`. A firewall that opens only 11911 and 11944. fail2ban bans an address for
-  one hour after 5 failed logins.
+- SSH on port `11911`. A firewall that opens only 11911 and 11944 (and DHCP/DNS on `wlan0` for the
+  hotspot network). fail2ban bans an address for one hour after 5 failed logins.
 
 Source code: <https://github.com/mkloubert/es-builder>
 
@@ -85,6 +86,11 @@ Edit `build.conf`. The file is plain `KEY=VALUE`. Values are not executed.
   radio on, which Raspberry Pi OS blocks by default). Set `WIFI_COUNTRY` to the two-letter code of
   your country (for example `DE`, `US`, `GB`). Without it, Wi-Fi uses fewer, safe channels.
   If you turn Wi-Fi off later (`sudo nmcli radio wifi off`), it stays off.
+- `WIFI_MODE`, `HOTSPOT_SSID`, `HOTSPOT_PASSWORD` (optional, Raspberry Pi only): the own Wi-Fi
+  hotspot. See [Wi-Fi hotspot](#wi-fi-hotspot). `WIFI_MODE` is `client` (default) or `hotspot`.
+  `HOTSPOT_SSID` is 1 to 32 bytes long (default: the host name). `HOTSPOT_PASSWORD` is 8 to 63
+  printable ASCII characters and is required for `hotspot`. A 64-digit hex key is not allowed
+  here. On the VM images these keys are ignored.
 - `SCREENSCRAPER_USER` and `SCREENSCRAPER_PASSWORD` (optional): account for the scraper.
 - `LOCALE`, `TIMEZONE`, `KEYMAP`: system settings. The defaults are German.
 - The "Upstream pins" at the end (image URLs, checksums, versions) are tested together. Change
@@ -243,10 +249,14 @@ EFI partition.
    explain every key.
 3. Put the card back and boot.
 
-Keys: `HOSTNAME`, `WIFI_SSID`, `WIFI_PASSWORD`, `WIFI_COUNTRY`, `TIMEZONE`, `KEYMAP`,
-`USER_PASSWORD`, `WEB_USER`, `WEB_PASSWORD`. Unknown keys are ignored.
+Keys: `HOSTNAME`, `WIFI_SSID`, `WIFI_PASSWORD`, `WIFI_COUNTRY`, `WIFI_MODE`, `HOTSPOT_SSID`,
+`HOTSPOT_PASSWORD`, `TIMEZONE`, `KEYMAP`, `USER_PASSWORD`, `WEB_USER`, `WEB_PASSWORD`. Unknown keys
+are ignored.
 
 - The file is read at **every** boot, not only the first one. So you can change the Wi-Fi later.
+- The hotspot keys work only on the Raspberry Pi. Keys are applied in this order: client keys,
+  hotspot keys, then `WIFI_MODE`. `HOTSPOT_SSID=` with an empty value removes the hotspot (the Pi
+  then joins the Wi-Fi network). To change `HOTSPOT_SSID`, set `HOTSPOT_PASSWORD` too.
 - On the Raspberry Pi, set `WIFI_COUNTRY` together with the Wi-Fi lines. If it is missing, the
   country from `build.conf` is used.
 - After it was used, the file is renamed to `emulationstation.txt.applied`. In that copy all
@@ -257,10 +267,39 @@ Keys: `HOSTNAME`, `WIFI_SSID`, `WIFI_PASSWORD`, `WIFI_COUNTRY`, `TIMEZONE`, `KEY
   certificate warning (the boot log says so). Add the name to `TLS_EXTRA_SANS` and build again, or
   renew the certificate.
 
+## Wi-Fi hotspot
+
+The Raspberry Pi can open its own Wi-Fi network, so you can use a phone or a laptop without a
+router or internet. The Pi does only what `WIFI_MODE` says: **either** it joins a Wi-Fi network
+(`client`) **or** it opens the hotspot (`hotspot`), never both. It never switches on its own.
+There is no default hotspot password, so without `HOTSPOT_PASSWORD` no hotspot is opened.
+
+- The hotspot uses WPA2 on 2.4 GHz, channel 6.
+- Join it with the SSID and password you set. The phone gets an address by DHCP.
+- Web UI: `https://10.42.0.1:11944`. SSH: `ssh -p 11911 emulationstation@10.42.0.1`.
+- There is **no internet** over the hotspot. Nothing is forwarded.
+- Set it in `build.conf`, in `emulationstation.txt`, or on the web UI page "Network".
+- The certificate has the IP `10.42.0.1` only if you made it in an image build (`./build.sh rpi4`).
+  A certificate from `./build.sh cert` does not get it, so the browser can show a warning.
+
+Page "Network" (only on a Pi): choose "Join a Wi-Fi network" or "Open own hotspot", and set both
+network names and passwords. A password field is always empty; empty means "keep the saved
+password". If you change a network name, enter its password again. An empty network name removes
+that network.
+**Warning:** after you save, the connection drops. Wrong settings can only be fixed with a cable
+or with `emulationstation.txt` on the SD card. There is no automatic undo.
+
+Wi-Fi passwords are stored only as the derived WPA key (64 hex digits), never as plain text.
+Only a device built from a new image stores the key only. On an old image the plain client
+password stays, because its Network page cannot save and its old `firstboot` writes plain text.
+On a device without Wi-Fi (VM) or on an old image the page only shows a short note.
+
 ## Ports and security
 
 - Only two TCP ports are open from outside: **11911** (SSH) and **11944** (web UI, HTTPS only).
   Ping (ICMP and ICMPv6) is allowed. Everything else is dropped.
+  One exception, for the hotspot: DHCP (UDP 67) on `wlan0`, and DNS (port 53) on `wlan0` only for
+  the hotspot network 10.42.0.0/24. In client mode nothing listens there.
 - Root login over SSH is off. `sudo` asks for the password. Only `reboot`, `poweroff` and the
   helper of the web UI run without it.
 - **5 failed logins** (SSH or web UI) from one address ban that address for **1 hour** on that port (SSH failures block SSH, web failures block the web UI).

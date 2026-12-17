@@ -298,6 +298,15 @@ On a Raspberry Pi 4 the dashboard shows the firmware throttle state, and the Sys
 `emulationstation-cpu.service`). This is described in
 [2026-10-31-cpu-limit-design.md](2026-10-31-cpu-limit-design.md).
 
+### 6.9 Web UI self-update
+
+The web UI can update itself from a Git repository. The root helper has the sub command
+`webui-install <version>`, which starts the root script `webui-install` in a transient systemd
+unit (the script is not in sudoers). This is described in
+[2026-11-02-webui-self-update-design.md](2026-11-02-webui-self-update-design.md). The extra
+`web.conf` keys are `UPDATE_URL`, `UPDATE_SIGNERS_FILE`, `UPDATE_SSH_KEY_FILE` and
+`UPDATE_KNOWN_HOSTS_FILE`.
+
 ## 7. TLS
 
 - At build time: if `secrets/ca.key` + `secrets/ca.crt` do not exist, a CA is created (ECDSA P-256, 10 years, CN "EmuStation Builder Local CA"). The CA is reused across builds.

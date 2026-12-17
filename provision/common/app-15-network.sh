@@ -21,6 +21,13 @@
 #  - WIFI_SSID + WIFI_PASSWORD: writes the NetworkManager connection emulationstation-wifi
 #    (root, mode 0600). Bad values stop the build: the owner wants Wi-Fi, so a silent skip
 #    could leave a headless device that nobody can reach,
+#  - rpi4: WIFI_MODE (client|hotspot, default client), HOTSPOT_SSID (default: the host name) and
+#    HOTSPOT_PASSWORD (8 to 63 printable ASCII characters, not 64 hex digits): writes the
+#    NetworkManager connection emulationstation-hotspot (root, mode 0600). Only the key is stored,
+#    never a pass phrase. "autoconnect" is true for the profile of the chosen mode and false for
+#    the other one. WIFI_MODE=hotspot needs HOTSPOT_PASSWORD. On vm these keys are ignored.
+#    rpi4 also gets dnsmasq-base (NetworkManager starts the binary for the hotspot).
+#    (spec 2026-12-17-wifi-hotspot-design.md 4.1, 4.5, 4.7),
 #  - rpi4 + WIFI_COUNTRY: sets the Wi-Fi country now (cfg80211.ieee80211_regdom=<CC> in
 #    cmdline.txt; raspi-config cannot be used in the chroot, it would change the build host).
 #  - rpi4, always: Wi-Fi radio on (nmwifi_radio_on: saved wlan rfkill states "0" and
@@ -81,17 +88,67 @@ set_regdom() {
 ssid=${CFG_WIFI_SSID:-}
 psk=${CFG_WIFI_PASSWORD:-}
 cc=${CFG_WIFI_COUNTRY:-}
+mode=${CFG_WIFI_MODE:-client}
+hs_ssid=${CFG_HOTSPOT_SSID:-}
+hs_psk=${CFG_HOTSPOT_PASSWORD:-}
+
+# --- hotspot keys: check first, so a bad value stops the build before anything is written ---
+if [ "$kind" = rpi4 ]; then
+  case "$mode" in
+    client | hotspot) ;;
+    *) die "WIFI_MODE must be client or hotspot (got '$mode')" ;;
+  esac
+  [ -n "$hs_ssid" ] || hs_ssid=${CFG_HOSTNAME:-emulationstation}
+  if [ -n "$hs_psk" ]; then
+    nmwifi_hotspot_psk_ok "$hs_psk" || die "HOTSPOT_PASSWORD must have 8 to 63 printable ASCII characters (not 64 hex digits)"
+    if ! nmwifi_ssid_ok "$hs_ssid"; then
+      if [ -n "${CFG_HOTSPOT_SSID:-}" ]; then
+        die "HOTSPOT_SSID is longer than 32 bytes"
+      else
+        die "The host name is too long for the hotspot name. Set HOTSPOT_SSID."
+      fi
+    fi
+  elif [ "$mode" = hotspot ]; then
+    die "WIFI_MODE is hotspot, but HOTSPOT_PASSWORD is empty"
+  elif [ -n "${CFG_HOTSPOT_SSID:-}" ]; then
+    die "HOTSPOT_SSID is set, but HOTSPOT_PASSWORD is empty"
+  fi
+else
+  [ "$mode" = client ] || log "WIFI_MODE is only used on the Raspberry Pi, ignored"
+  [ -z "$hs_ssid" ] || log "HOTSPOT_SSID is only used on the Raspberry Pi, ignored"
+  [ -z "$hs_psk" ] || log "HOTSPOT_PASSWORD is only used on the Raspberry Pi, ignored"
+fi
 
 # --- Wi-Fi connection ---------------------------------------------------------
 if [ -n "$ssid" ]; then
   nmwifi_ssid_ok "$ssid" || die "WIFI_SSID is longer than 32 bytes"
   [ -n "$psk" ] || die "WIFI_PASSWORD is empty (open networks are not supported)"
   nmwifi_psk_ok "$psk" || die "WIFI_PASSWORD must have 8 to 63 printable ASCII characters, or 64 hex digits"
-  nmwifi_write "$R$NMWIFI_FILE" "$ssid" "$psk" || die "Could not write $NMWIFI_FILE"
+  key=$(printf '%s' "$psk" | nmwifi_psk_hex "$ssid") || die "Could not compute the Wi-Fi key (is python3 installed?)"
+  client_auto=true
+  [ "$kind" != rpi4 ] || [ "$mode" = client ] || client_auto=false
+  nmwifi_write "$R$NMWIFI_FILE" "$ssid" "$key" "$client_auto" || die "Could not write $NMWIFI_FILE"
   "$CHOWN" root:root "$R$NMWIFI_FILE"
-  log "Wi-Fi connection written for SSID $ssid"
+  log "Wi-Fi connection written for SSID $ssid (autoconnect $client_auto)"
 elif [ -n "$psk" ]; then
   die "WIFI_PASSWORD is set, but WIFI_SSID is empty"
+fi
+
+# --- Hotspot connection and packages (Raspberry Pi) --------------------------------
+if [ "$kind" = rpi4 ]; then
+  if [ -n "$hs_psk" ]; then
+    hs_auto=false
+    [ "$mode" != hotspot ] || hs_auto=true
+    key=$(printf '%s' "$hs_psk" | nmwifi_psk_hex "$hs_ssid") || die "Could not compute the hotspot key (is python3 installed?)"
+    nmwifi_hotspot_write "$R$NMHOTSPOT_FILE" "$hs_ssid" "$key" "$hs_auto" || die "Could not write $NMHOTSPOT_FILE"
+    "$CHOWN" root:root "$R$NMHOTSPOT_FILE"
+    log "Hotspot connection written for SSID $hs_ssid (autoconnect $hs_auto)"
+  fi
+  log "Wi-Fi mode: $mode"
+  # dnsmasq-base only: NetworkManager starts the binary itself (no dnsmasq daemon package)
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update </dev/null || die "apt-get update failed"
+  apt-get install -y --no-install-recommends dnsmasq-base </dev/null || die "Could not install dnsmasq-base"
 fi
 
 # --- Wi-Fi country (Raspberry Pi) -----------------------------------------------

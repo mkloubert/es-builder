@@ -61,6 +61,15 @@ WEBUI_UPDATE_KNOWN_HOSTS=
 WIFI_SSID=
 WIFI_PASSWORD=
 WIFI_COUNTRY=DE
+# Wi-Fi hotspot (Raspberry Pi only; ignored on VMs). The Pi opens its own WPA2 network
+# (address 10.42.0.1) instead of joining a Wi-Fi network. There is no default password.
+# WIFI_MODE: client (join WIFI_SSID, the default) or hotspot (open the hotspot).
+# HOTSPOT_SSID: name of the hotspot (1 to 32 bytes). Empty = the host name.
+# HOTSPOT_PASSWORD: 8 to 63 printable ASCII characters. Needed for WIFI_MODE=hotspot.
+# You can also set all three in emulationstation.txt or on the web UI page "Network".
+WIFI_MODE=client
+HOTSPOT_SSID=
+HOTSPOT_PASSWORD=
 
 # --- Scraper (optional) -----------------------------------------------------
 SCREENSCRAPER_USER=

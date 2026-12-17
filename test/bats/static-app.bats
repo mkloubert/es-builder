@@ -31,6 +31,10 @@ setup() {
   # the files of the fake root belong to the test user: use its numbers for emulationstation
   printf 'emulationstation:x:%s:%s::/home/emulationstation:/bin/bash\n' "$(id -u)" "$(id -g)" >"$R/etc/passwd"
   cp -r "$ROOT/overlay/usr/local/lib/emulationstation" "$R/usr/local/lib/"
+  # dnsmasq-base (Wi-Fi hotspot, rpi4)
+  mkdir -p "$R/usr/sbin"
+  printf '#!/bin/sh\n' >"$R/usr/sbin/dnsmasq"
+  chmod 755 "$R/usr/sbin/dnsmasq"
   chmod 440 "$R/etc/sudoers.d/emulationstation"
   : >"$R/opt/retropie/configs/all/emulationstation/themes/es-epicnoir/theme.xml"
   echo '<string name="ThemeSet" value="es-epicnoir" />' >"$R/opt/retropie/configs/all/emulationstation/es_settings.cfg"
@@ -361,4 +365,57 @@ shared_lines() {
   chmod 644 "$ssh/webui-update"
   run shared_lines rpi4-static.sh
   [[ $output == *"FAIL: self-update SSH key: .ssh 700"* ]]
+}
+
+@test "shared checks: the two hotspot firewall lines and the NM drop-in are required" {
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: nftables.conf: DHCP and DNS lines for the hotspot"* ]]
+  [[ $output == *"PASS: NetworkManager drop-in: firewall-backend=none"* ]]
+  grep -v 'udp dport 67' "$R/etc/nftables.conf" >"$BATS_TEST_TMPDIR/n1" && cp "$BATS_TEST_TMPDIR/n1" "$R/etc/nftables.conf"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: nftables.conf: DHCP and DNS lines for the hotspot"* ]]
+  cp "$ROOT/overlay/etc/nftables.conf" "$R/etc/nftables.conf"
+  grep -v 'th dport 53' "$R/etc/nftables.conf" >"$BATS_TEST_TMPDIR/n2" && cp "$BATS_TEST_TMPDIR/n2" "$R/etc/nftables.conf"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: nftables.conf: DHCP and DNS lines for the hotspot"* ]]
+  cp "$ROOT/overlay/etc/nftables.conf" "$R/etc/nftables.conf"
+  rm "$R/etc/NetworkManager/conf.d/emulationstation.conf"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: NetworkManager drop-in: firewall-backend=none"* ]]
+}
+
+@test "shared checks: a third dport line or an open forward chain still fails" {
+  echo '    tcp dport 22 accept' >>"$R/etc/nftables.conf"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: nftables.conf: policy drop"* ]]
+}
+
+@test "rpi4-static: dnsmasq binary and hex-only psk lines are checked" {
+  rm "$R/usr/sbin/dnsmasq"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: dnsmasq binary present"* ]]
+  [[ $output == *"PASS: Wi-Fi connections: every psk= is 64 hex digits"* ]]
+  mkdir -p "$R/usr/sbin" "$R/etc/NetworkManager/system-connections"
+  printf '#!/bin/sh\n' >"$R/usr/sbin/dnsmasq"
+  chmod 755 "$R/usr/sbin/dnsmasq"
+  printf '[wifi-security]\npsk=%s\n' "$(printf 'a%.0s' {1..64})" >"$R/etc/NetworkManager/system-connections/emulationstation-wifi.nmconnection"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: dnsmasq binary present"* ]]
+  [[ $output == *"PASS: Wi-Fi connections: every psk= is 64 hex digits"* ]]
+  printf '[wifi-security]\npsk=my pass phrase\n' >"$R/etc/NetworkManager/system-connections/emulationstation-hotspot.nmconnection"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: Wi-Fi connections: every psk= is 64 hex digits"* ]]
+}
+
+@test "shared checks: wifi-apply is a root file with mode 755 (rpi4 and vm)" {
+  run shared_lines rpi4-static.sh
+  [[ $output == *"PASS: wifi-apply: root file, mode 755"* ]]
+  run shared_lines vm-static.sh --arch amd64
+  [[ $output == *"PASS: wifi-apply: root file, mode 755"* ]]
+  chmod 775 "$R/usr/local/lib/emulationstation/wifi-apply"
+  run shared_lines rpi4-static.sh
+  [[ $output == *"FAIL: wifi-apply: root file, mode 755"* ]]
+  rm -f "$R/usr/local/lib/emulationstation/wifi-apply"
+  run shared_lines vm-static.sh --arch amd64
+  [[ $output == *"FAIL: wifi-apply: root file, mode 755"* ]]
 }

@@ -212,7 +212,7 @@ gib() { printf '%d.%d' $(($1 / 2097152)) $((($1 % 2097152) * 10 / 2097152)); }
 
 # --- Step 2: parse the file -----------------------------------------------------------
 
-ALLOWED=" HOSTNAME WIFI_SSID WIFI_PASSWORD WIFI_COUNTRY TIMEZONE KEYMAP USER_PASSWORD WEB_USER WEB_PASSWORD "
+ALLOWED=" HOSTNAME WIFI_SSID WIFI_PASSWORD WIFI_COUNTRY TIMEZONE KEYMAP USER_PASSWORD WEB_USER WEB_PASSWORD WIFI_MODE HOTSPOT_SSID HOTSPOT_PASSWORD "
 declare -A VAL=()
 OUT=()
 
@@ -343,7 +343,7 @@ apply_hostname() {
 }
 
 apply_wifi() {
-  local nm=$R$NMWIFI_FILE ssid psk
+  local nm=$R$NMWIFI_FILE ssid psk key auto=true
   if [ "${VAL[WIFI_PASSWORD]+set}" ] && ! [ "${VAL[WIFI_SSID]+set}" ]; then
     skip WIFI_PASSWORD "WIFI_SSID is missing"
     return 0
@@ -352,7 +352,16 @@ apply_wifi() {
   ssid=${VAL[WIFI_SSID]}
   if [ -z "$ssid" ]; then
     rm -f "$nm"
-    log "Wi-Fi setting removed"
+    if [ -f "$R$NMHOTSPOT_FILE" ]; then
+      # never leave the device without a connection: switch to hotspot mode
+      if nmwifi_set_autoconnect "$R$NMHOTSPOT_FILE" true; then
+        log "Wi-Fi setting removed, switched to hotspot mode"
+      else
+        fail WIFI_SSID "could not change the NetworkManager file"
+      fi
+    else
+      log "Wi-Fi setting removed"
+    fi
     return 0
   fi
   if ! nmwifi_ssid_ok "$ssid"; then skip WIFI_SSID "the SSID is longer than 32 bytes"; return 0; fi
@@ -365,12 +374,100 @@ apply_wifi() {
     skip WIFI_PASSWORD "must have 8 to 63 printable ASCII characters, or 64 hex digits"
     return 0
   fi
-  if ! nmwifi_write "$nm" "$ssid" "$psk"; then
+  # keep the current mode: the client profile is on only if the client mode is current
+  [ "$(nmwifi_mode_get "$R")" = client ] || auto=false
+  if ! key=$(printf '%s' "$psk" | nmwifi_psk_hex "$ssid") || ! nmwifi_write "$nm" "$ssid" "$key" "$auto"; then
     fail WIFI_SSID "could not write the NetworkManager file"
     return 0
   fi
   WIFI_WRITTEN=1
   log "Wi-Fi setting written for SSID $ssid"
+}
+
+# apply_hotspot : HOTSPOT_SSID and HOTSPOT_PASSWORD (Raspberry Pi only). The SSID is never
+# changed without a new password (the old key would no longer fit). A password alone keeps the SSID
+# of the profile, or uses the host name if there is no profile. An empty HOTSPOT_SSID removes the
+# profile and turns the client profile on (never both off). The profile gets the autoconnect value
+# of the current mode; apply_mode may change it afterwards.
+apply_hotspot() {
+  local hs=$R$NMHOTSPOT_FILE nm=$R$NMWIFI_FILE ssid pass key auto=false k
+  local has_ssid=0 has_pass=0
+  [ "${VAL[HOTSPOT_SSID]+set}" ] && has_ssid=1
+  [ "${VAL[HOTSPOT_PASSWORD]+set}" ] && has_pass=1
+  [ "$has_ssid" -eq 1 ] || [ "$has_pass" -eq 1 ] || return 0
+  if [ "$TARGET_KIND" != rpi4 ]; then
+    for k in HOTSPOT_SSID HOTSPOT_PASSWORD; do
+      [ "${VAL[$k]+set}" ] && skip "$k" "only on the Raspberry Pi"
+    done
+    return 0
+  fi
+  if [ "$has_ssid" -eq 1 ] && [ -z "${VAL[HOTSPOT_SSID]}" ]; then
+    rm -f "$hs"
+    nmwifi_set_autoconnect "$nm" true || fail HOTSPOT_SSID "could not change the NetworkManager file"
+    [ "$has_pass" -eq 0 ] || skip HOTSPOT_PASSWORD "ignored, the hotspot setting is removed"
+    log "Hotspot setting removed"
+    return 0
+  fi
+  if [ "$has_pass" -eq 0 ]; then
+    skip HOTSPOT_SSID "HOTSPOT_PASSWORD is needed to change the SSID"
+    return 0
+  fi
+  pass=${VAL[HOTSPOT_PASSWORD]}
+  if [ -z "$pass" ]; then skip HOTSPOT_PASSWORD "the value is empty"; return 0; fi
+  if ! nmwifi_hotspot_psk_ok "$pass"; then
+    skip HOTSPOT_PASSWORD "must have 8 to 63 printable ASCII characters (no 64 hex digits)"
+    return 0
+  fi
+  if [ "$has_ssid" -eq 1 ]; then
+    ssid=${VAL[HOTSPOT_SSID]}
+  elif [ -f "$hs" ]; then
+    ssid=$(nmwifi_hex_to_str "$(nmwifi_ssid_read "$hs")")
+  else
+    ssid=$(cat "$R/etc/hostname" 2>/dev/null || true)
+  fi
+  if ! nmwifi_ssid_ok "$ssid"; then
+    if [ "$has_ssid" -eq 1 ]; then
+      skip HOTSPOT_SSID "the SSID must have 1 to 32 bytes"
+    else
+      skip HOTSPOT_SSID "the SSID must have 1 to 32 bytes (set HOTSPOT_SSID)"
+    fi
+    return 0
+  fi
+  [ "$(nmwifi_mode_get "$R")" = hotspot ] && auto=true
+  if ! key=$(printf '%s' "$pass" | nmwifi_psk_hex "$ssid") || ! nmwifi_hotspot_write "$hs" "$ssid" "$key" "$auto"; then
+    fail HOTSPOT_PASSWORD "could not write the NetworkManager file"
+    return 0
+  fi
+  log "Hotspot setting written for SSID $ssid"
+}
+
+# apply_mode : WIFI_MODE=hotspot|client (Raspberry Pi only). Sets both autoconnect values.
+# A mode whose profile is missing is refused, so the two are never both off.
+apply_mode() {
+  local mode=${VAL[WIFI_MODE]-} hs=$R$NMHOTSPOT_FILE nm=$R$NMWIFI_FILE
+  [ "${VAL[WIFI_MODE]+set}" ] || return 0
+  if [ "$TARGET_KIND" != rpi4 ]; then skip WIFI_MODE "only on the Raspberry Pi"; return 0; fi
+  case "$mode" in
+    hotspot)
+      if [ ! -f "$hs" ]; then skip WIFI_MODE "there is no hotspot setting yet (set HOTSPOT_PASSWORD)"; return 0; fi
+      if ! nmwifi_set_autoconnect "$hs" true || ! nmwifi_set_autoconnect "$nm" false; then
+        fail WIFI_MODE "could not change the NetworkManager files"
+        return 0
+      fi
+      ;;
+    client)
+      if [ ! -f "$nm" ]; then skip WIFI_MODE "there is no Wi-Fi setting yet (set WIFI_SSID and WIFI_PASSWORD)"; return 0; fi
+      if ! nmwifi_set_autoconnect "$nm" true || ! nmwifi_set_autoconnect "$hs" false; then
+        fail WIFI_MODE "could not change the NetworkManager files"
+        return 0
+      fi
+      ;;
+    *)
+      skip WIFI_MODE "must be client or hotspot"
+      return 0
+      ;;
+  esac
+  log "Wi-Fi mode $mode"
 }
 
 # set_country <code> <key> : runs the country command (raspi-config also unblocks wlan)
@@ -505,6 +602,8 @@ process_file() {
   parse_file "$file"
   apply_hostname
   apply_wifi
+  apply_hotspot
+  apply_mode
   apply_country
   apply_timezone
   apply_keymap

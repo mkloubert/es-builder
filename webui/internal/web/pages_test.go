@@ -42,6 +42,8 @@ type fakeRunner struct {
 	calls []string
 	out   map[string]string
 	hook  func(args []string)
+	errs  map[string]error // error per command line
+	stdin []string         // stdin of each RunStdin call
 }
 
 func (f *fakeRunner) Run(ctx context.Context, stdout io.Writer, name string, args ...string) error {
@@ -57,7 +59,22 @@ func (f *fakeRunner) Run(ctx context.Context, stdout io.Writer, name string, arg
 	if stdout != nil {
 		_, _ = io.WriteString(stdout, out)
 	}
-	return nil
+	return f.errs[line]
+}
+
+// RunStdin records the stdin text and then acts like Run.
+func (f *fakeRunner) RunStdin(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) error {
+	b, _ := io.ReadAll(stdin)
+	f.mu.Lock()
+	f.stdin = append(f.stdin, string(b))
+	f.mu.Unlock()
+	return f.Run(ctx, stdout, name, args...)
+}
+
+func (f *fakeRunner) stdins() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.stdin...)
 }
 
 func (f *fakeRunner) called() []string {

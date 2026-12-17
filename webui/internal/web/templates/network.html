@@ -1,0 +1,66 @@
+{{- /*
+EmuStation Builder
+Copyright (C) 2026  Marcel Joachim Kloubert
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/ -}}
+{{define "subtitle"}}Join a Wi-Fi network or open the own hotspot.{{end}}
+{{define "network_saved"}}<section id="net-saved" class="panel" role="status" aria-labelledby="net-saved-title">
+  {{template "panel-head" (panelHead "01" "Saved" "id:net-saved-title")}}
+  <p class="p-5 text-sm">Saved. The connection drops in a few seconds. {{if eq .SavedMode "hotspot"}}Join the network {{.SavedSSID}} and open https://10.42.0.1:11944.{{else}}Find the new address of this device in your router.{{end}}</p>
+</section>{{end}}
+{{define "content"}}{{with .Data}}
+{{if .Saved}}
+{{template "network_saved" .}}
+{{else if .Notice}}
+<section class="panel" aria-labelledby="net-title">
+  {{template "panel-head" (panelHead "01" "Wi-Fi" "id:net-title")}}
+  <p class="p-5 text-sm">{{.Notice}}</p>
+</section>
+{{else}}
+<form method="post" action="/network" hx-post="/network" hx-target="this" hx-swap="outerHTML" autocomplete="off"
+  hx-confirm="The connection will drop. In hotspot mode, join the hotspot network and open https://10.42.0.1:11944. In client mode, find the new address in your router. If the settings are wrong, you can only fix them with a cable or with emulationstation.txt on the SD card.">
+<div class="grid items-start gap-5 lg:grid-cols-2">
+  <section class="panel" aria-labelledby="net-mode-title">
+    {{template "panel-head" (panelHead "01" "Mode" "id:net-mode-title" "info:Wi-Fi")}}
+    <div class="space-y-3 p-5">
+      <label class="flex items-center gap-2"><input type="radio" name="mode" value="client"{{if eq .State.Mode "client"}} checked{{end}}> <span>Join a Wi-Fi network</span></label>
+      <label class="flex items-center gap-2"><input type="radio" name="mode" value="hotspot"{{if eq .State.Mode "hotspot"}} checked{{end}}> <span>Open own hotspot</span></label>
+      <p class="text-xs text-dim">You use this page at {{.Host}}. The hotspot address is {{if .State.HotspotAddress}}{{.State.HotspotAddress}}{{else}}10.42.0.1{{end}}.</p>
+      <p class="text-xs text-dim">Leave a network name empty to remove that network. Leave a password empty to keep the saved one. If you change a network name, enter its password again.</p>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="net-client-title">
+    {{template "panel-head" (panelHead "02" "Wi-Fi network" "id:net-client-title")}}
+    <div class="space-y-4 p-5">
+      <label class="block"><span class="label-mono">Network name</span>
+        <input name="client_ssid" value="{{.State.ClientSSID}}" maxlength="32" autocomplete="off" class="input mt-1 block w-full"></label>
+      <label class="block"><span class="label-mono">Password</span>
+        <input type="password" name="client_password" autocomplete="new-password" placeholder="{{if .State.ClientSSID}}Saved – leave empty to keep it{{else}}Not set yet{{end}}" class="input mt-1 block w-full"></label>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="net-hotspot-title">
+    {{template "panel-head" (panelHead "03" "Hotspot" "id:net-hotspot-title")}}
+    <div class="space-y-4 p-5">
+      <label class="block"><span class="label-mono">Network name</span>
+        <input name="hotspot_ssid" value="{{.State.HotspotSSID}}"{{if .HotspotHint}} placeholder="{{.HotspotHint}}"{{end}} maxlength="32" autocomplete="off" class="input mt-1 block w-full"></label>
+      <label class="block"><span class="label-mono">Password</span>
+        <input type="password" name="hotspot_password" autocomplete="new-password" placeholder="{{if .State.HotspotSSID}}Saved – leave empty to keep it{{else}}8 to 63 characters{{end}}" class="input mt-1 block w-full"></label>
+    </div>
+  </section>
+</div>
+<div class="mt-5"><button class="btn btn-primary">Save</button></div>
+</form>
+{{end}}
+{{end}}{{end}}
