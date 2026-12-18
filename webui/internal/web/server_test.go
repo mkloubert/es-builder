@@ -56,6 +56,7 @@ func newDeps(t *testing.T) (Deps, *bytes.Buffer) {
 		ES:      &es.Controller{RunDir: t.TempDir(), StopTimeout: time.Second},
 		Sysinfo: sysinfo.Collector{Root: "../sysinfo/testdata/root"},
 		LogW:    &logw,
+		SysRoot: t.TempDir(), // no controllers; never the host /sys
 	}
 	startSession(t, d.ES.RunDir)
 	return d, &logw
@@ -575,6 +576,18 @@ func TestESStartWithoutSession(t *testing.T) {
 		if w.Code != http.StatusConflict ||
 			!strings.Contains(w.Header().Get("HX-Trigger"), "EmulationStation is not running on the device. Start it on the device screen.") {
 			t.Errorf("%s: code=%d trigger=%q", p, w.Code, w.Header().Get("HX-Trigger"))
+		}
+	}
+}
+
+// The test helpers never read the controllers of the machine that runs the
+// tests: a gamepad plugged into it must not change any test result.
+func TestHelpersDoNotReadHostSys(t *testing.T) {
+	d, _ := newDeps(t)
+	e := newEnv(t)
+	for name, root := range map[string]string{"newDeps": d.SysRoot, "newEnv": e.d.SysRoot} {
+		if root == "" || root == "/sys" {
+			t.Errorf("%s: SysRoot is %q, the host /sys", name, root)
 		}
 	}
 }

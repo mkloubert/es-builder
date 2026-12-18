@@ -93,6 +93,7 @@ func newEnv(t *testing.T) *env {
 		Jobs:    q,
 		Runner:  priv.ExecRunner{},
 		Sysinfo: sysinfo.Collector{Root: "../sysinfo/testdata/root"},
+		SysRoot: t.TempDir(), // no controllers; never the host /sys
 	}
 	startSession(t, cfg.Paths.RunDir)
 	return &env{d: d, cfg: cfg, h: NewHandler(d), roms: cfg.Paths.Roms}
