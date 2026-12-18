@@ -54,10 +54,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	hash, err := config.HashPassword("pw")
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := testHash
 	home := t.TempDir()
 	cfg := &config.Config{WebUser: "u", WebPasswordHash: hash,
 		MaxUploadBytes: 4 << 30, MaxExtractBytes: 8 << 30, MaxZipEntries: 10000}

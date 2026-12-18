@@ -36,18 +36,27 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"emulationstation/webui/internal/config"
 	"emulationstation/webui/internal/es"
 	"emulationstation/webui/internal/sysinfo"
 	"emulationstation/webui/internal/systems"
 )
 
+// testHash is the bcrypt hash of "pw" at the lowest cost. Every authed test
+// request checks it, so the real cost (10) would make the tests very slow.
+var testHash = func() string {
+	h, err := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
+	if err != nil {
+		panic(err)
+	}
+	return string(h)
+}()
+
 func newDeps(t *testing.T) (Deps, *bytes.Buffer) {
 	t.Helper()
-	hash, err := config.HashPassword("pw")
-	if err != nil {
-		t.Fatal(err)
-	}
+	hash := testHash
 	cfg := &config.Config{WebUser: "u", WebPasswordHash: hash}
 	var logw bytes.Buffer
 	d := Deps{
@@ -588,6 +597,18 @@ func TestHelpersDoNotReadHostSys(t *testing.T) {
 	for name, root := range map[string]string{"newDeps": d.SysRoot, "newEnv": e.d.SysRoot} {
 		if root == "" || root == "/sys" {
 			t.Errorf("%s: SysRoot is %q, the host /sys", name, root)
+		}
+	}
+}
+
+// The test helpers use the cheapest bcrypt cost: every authed request checks
+// the hash, and cost 10 under -race made the package run past 10 minutes.
+func TestHelpersUseCheapHash(t *testing.T) {
+	d, _ := newDeps(t)
+	e := newEnv(t)
+	for name, h := range map[string]string{"newDeps": d.Config().WebPasswordHash, "newEnv": e.cfg.WebPasswordHash} {
+		if c, err := bcrypt.Cost([]byte(h)); err != nil || c != bcrypt.MinCost {
+			t.Errorf("%s: cost %d (%v), want %d", name, c, err, bcrypt.MinCost)
 		}
 	}
 }
