@@ -228,8 +228,9 @@ func TestGamesListShowsCover(t *testing.T) {
 	if !strings.Contains(b, `<img src="/media/snes/Game%20One.sfc" loading="lazy" width="48" height="64" alt=""`) {
 		t.Error("no cover image for the scraped game")
 	}
-	if strings.Count(b, `class="min-w-0 flex-1 basis-40 md:basis-56"`) != 1 || !strings.Contains(b, `class="min-w-0 flex-1 basis-56"`) {
-		t.Error("only a row with a cover gets the narrow name block on phones")
+	// spec 13.1: every row is one line on phones, with or without a cover
+	if strings.Count(b, `class="min-w-0 flex-1 basis-20 md:basis-56"`) != 2 {
+		t.Error("not every row has the narrow name block on phones")
 	}
 	if strings.Count(b, `<img src="/media/`) != 1 {
 		t.Error("a game without media has an image")

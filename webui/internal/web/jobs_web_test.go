@@ -174,3 +174,42 @@ func TestUSBPageLinksRunningImport(t *testing.T) {
 		t.Error("USB page does not link the import job")
 	}
 }
+
+// The jobs link updates itself while jobs run (spec 11.1).
+func TestJobsPartialPolls(t *testing.T) {
+	e := newEnv(t)
+	for _, place := range []string{"side", "bar"} {
+		b := e.get("/partials/jobs?place=" + place).Body.String()
+		if !strings.Contains(b, `id="jobs-`+place+`"`) || strings.Contains(b, "hx-get") || strings.Contains(b, "job running") {
+			t.Errorf("%s without jobs: %s", place, b)
+		}
+	}
+	j := e.blockJob(t, "scrape", jobs.Cancelable())
+	for _, place := range []string{"side", "bar"} {
+		b := e.get("/partials/jobs?place=" + place).Body.String()
+		for _, want := range []string{`id="jobs-` + place + `"`, `hx-get="/partials/jobs?place=` + place + `"`, `every 5s`, `hx-swap="outerHTML"`, `href="/jobs/` + j.ID + `"`, "1 job running"} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s: misses %q", place, want)
+			}
+		}
+	}
+	if w := e.get("/partials/jobs?place=x"); w.Code != http.StatusBadRequest {
+		t.Errorf("bad place: %d", w.Code)
+	}
+	b := e.get("/games").Body.String()
+	if !strings.Contains(b, `id="jobs-side"`) || !strings.Contains(b, `id="jobs-bar"`) {
+		t.Error("layout misses a jobs wrapper")
+	}
+	if strings.Contains(b, `class="btn btn-icon ml-auto" aria-label="Open menu"`) {
+		t.Error("the burger still has ml-auto")
+	}
+}
+
+// Without jobs the layout still has the (empty) wrappers, without polling.
+func TestJobsWrappersWithoutJobs(t *testing.T) {
+	e := newEnv(t)
+	b := e.get("/games").Body.String()
+	if !strings.Contains(b, `id="jobs-side"`) || !strings.Contains(b, `id="jobs-bar"`) || strings.Contains(b, `hx-get="/partials/jobs`) {
+		t.Error("wrappers missing, or they poll without jobs")
+	}
+}

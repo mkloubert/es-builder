@@ -52,7 +52,7 @@ type logUnit struct{ Key, Label, Unit string }
 var logUnits = []logUnit{
 	{"web", "Web service", "emulationstation-web"},
 	{"ssh", "SSH", "ssh"},
-	{"fail2ban", "fail2ban", "fail2ban"},
+	{"fail2ban", "Blocked logins (fail2ban)", "fail2ban"},
 	{"es", "EmulationStation", ""},
 }
 

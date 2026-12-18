@@ -481,7 +481,7 @@ func TestDashboardOff(t *testing.T) {
 	w := serve(NewHandler(d), authed(httptest.NewRequest("GET", "/partials/status", nil)))
 	b := w.Body.String()
 	if w.Code != 200 || !strings.Contains(b, "EmulationStation is off") ||
-		!strings.Contains(b, "Autostart is off. Start it on the device screen.") {
+		!strings.Contains(b, "Autostart is off. On the device screen, type emulationstation and press Enter. All other pages work now.") {
 		t.Fatalf("code=%d body=%s", w.Code, b)
 	}
 	for _, p := range []string{"/es/start", "/es/stop", "/es/restart"} {

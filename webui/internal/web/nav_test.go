@@ -72,8 +72,8 @@ func TestAboutInLegalLineOfEveryPage(t *testing.T) {
 	}
 }
 
-// Spec 6.2: no numbers in crumbs, panel heads, game rows or system cards; a
-// number chip only on the steps of the upload review.
+// Spec 6.2 and 11.3: no numbers in crumbs, panel heads, game rows, system
+// cards or the upload review.
 func TestNoDecorativeNumbers(t *testing.T) {
 	e := newEnv(t)
 	twoDigits := regexp.MustCompile(`>\s*\d\d\s*<`)
@@ -81,12 +81,6 @@ func TestNoDecorativeNumbers(t *testing.T) {
 		b := e.get(p).Body.String()
 		if c := crumbOf(t, b); twoDigits.MatchString(c) {
 			t.Errorf("GET %s: number in the crumb:\n%s", p, c)
-		}
-		if strings.HasPrefix(p, "/upload/") {
-			if !strings.Contains(b, `<span class="chip-num">1</span>`) {
-				t.Errorf("GET %s: review steps lost their chip", p)
-			}
-			continue
 		}
 		if strings.Contains(b, "chip-num") {
 			t.Errorf("GET %s: has a number chip", p)

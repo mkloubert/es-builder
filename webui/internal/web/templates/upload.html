@@ -30,14 +30,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <button type="button" @click="$refs.picker.click()" class="btn btn-primary">{{icon "upload"}}Choose files</button>
   </div>
 
-  <p id="upload-count" class="label-mono" x-show="busy" style="display:none" aria-live="polite" x-text="countText"></p>
+  <div class="flex flex-wrap items-center justify-between gap-3" x-show="busy" style="display:none">
+    <p id="upload-count" class="label-mono" aria-live="polite" x-text="countText"></p>
+    <button type="button" class="btn btn-sm" @click="cancelAll()">Cancel all</button>
+  </div>
   <ul class="list" x-show="items.length" style="display:none" aria-live="polite">
     <template x-for="it in items" :key="it.key">
       <li class="row flex-wrap">
         <div class="min-w-0 flex-1 basis-56">
           <div class="flex items-center justify-between gap-3">
             <span class="min-w-0 truncate text-[13.5px] font-semibold" x-text="it.name" :title="it.name"></span>
-            <span class="label-mono flex-none" :class="it.state === 'error' ? 'text-accent-fg' : it.state === 'done' ? 'text-ok' : 'text-dim'" x-text="label(it)"></span>
+            <span class="flex flex-none items-center gap-2">
+              <span class="label-mono" :class="it.state === 'error' ? 'text-accent-fg' : it.state === 'done' ? 'text-ok' : 'text-dim'" x-text="label(it)"></span>
+              <button type="button" class="btn btn-icon btn-sm" x-show="it.state === 'waiting' || (it.state === 'uploading' && it.pct < 100)" :aria-label="'Cancel ' + it.name" @click="cancel(it)">{{icon "x"}}</button>
+            </span>
           </div>
           <div class="bar mt-2" role="progressbar" :aria-valuenow="it.pct" aria-valuemin="0" aria-valuemax="100">
             <div class="is-ok" :class="{ 'is-ok': it.state !== 'error' }" :style="`width:${it.pct}%`"></div>

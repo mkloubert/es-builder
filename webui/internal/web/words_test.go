@@ -54,7 +54,7 @@ func TestPlainWords(t *testing.T) {
 		{"partials/system_shared.html", `"Banned addresses"`, `"Blocked logins"`},
 		{"partials/system_shared.html", "No banned addresses.", "Addresses that are blocked after 5 wrong logins."},
 		{"partials/update.html", `>Packages</dt>`, `>Included packages</dt>`},
-		{"layout.html", "Please renew it", "Build a new certificate with ./build.sh cert."},
+		{"layout.html", "Please renew it", "The person who builds the images can make a new one with ./build.sh cert."},
 		{"partials/custom_ui.html", "{{.Err}}", "Details are in the web UI log (System → Logs)."},
 		{"job.html", `data-err=`, "The job failed. The log below shows what happened."},
 		{"bios.html", `name="target"`, "This is a different version of the file. Some games may not start. Try another file."},
@@ -89,7 +89,7 @@ func TestReadmeLinks(t *testing.T) {
 	d.Config().SourceURL = "https://github.com/mkloubert/es-builder"
 	d.Sysinfo = sysinfo.Collector{Root: "../sysinfo/testdata/root", CertPath: writeCert(t, 10*24*time.Hour)}
 	b := serve(NewHandler(d), authed(httptest.NewRequest("GET", "/", nil))).Body.String()
-	if !strings.Contains(b, `Build a new certificate with ./build.sh cert. <a href="https://github.com/mkloubert/es-builder#readme"`) {
+	if !strings.Contains(b, `The person who builds the images can make a new one with ./build.sh cert. <a href="https://github.com/mkloubert/es-builder#readme"`) {
 		t.Error("TLS banner has no README link")
 	}
 	u := tpl(t, "partials/update.html")

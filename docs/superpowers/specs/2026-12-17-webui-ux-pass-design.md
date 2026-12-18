@@ -477,3 +477,277 @@ of all pages at 360, 390 and 1280 px; Impeccable `detect` at 390 × 844 and 1280
 - cover art loads on a slow Wi-Fi.
 
 `test/lib/static-app.sh`: no change (only the web binary changes).
+
+## 11. Round 4 (after the final critique)
+
+Source: the second critique after round 3 (score 29/40, Assessment A only). It found 30 of
+F1–F40 fixed, 9 partly fixed and 1 open, plus some new problems of round 3. This section fixes
+the rest. Same rules as above: no `priv` command, no root script, no config key, no port change.
+The ids R1–R10 are used in the plan.
+
+### 11.1 Live jobs link (R1, F11)
+
+- The jobs link of the sidebar and of the phone bar sits in a wrapper that is always rendered:
+  `<div id="jobs-side">` and `<span id="jobs-bar" class="ml-auto">`. While jobs run, the wrapper
+  polls `GET /partials/jobs?place=side|bar` every 5 s (`every 5s [!document.hidden]`,
+  `hx-swap="outerHTML"`). The answer is the same wrapper with the current link. When no job runs,
+  the wrapper is empty and has no `hx-get`, so polling stops by itself.
+- A bad `place` value answers 400. The burger button never has `ml-auto` (the wrapper has it).
+- Ruling: no list page of jobs; the link still goes to the newest running job — why: one job at a
+  time is the normal case, and the queue runs jobs one after the other — cost if wrong: a second
+  running job is reached from the first job's page only after the first ends.
+- Ruling: the link does not appear by itself when a job starts on another device — why: every job
+  starts with a click that opens its job page; polling an empty link on every page costs a
+  request every 5 s for nothing — cost if wrong: the link shows on the next page load.
+
+### 11.2 Games: undo one change (R2, F28)
+
+- A row with a pending change (delete or rename) gets a button "Undo" (`btn btn-sm`, icon
+  `rotate-ccw`). It posts `POST /changes/undo` with `system` and `rel`.
+- The server drops the pending change of exactly that ROM. Answers: ok toast "Change undone."
+  with the event `changes-updated` (the banner and the list update like after a delete); 400
+  "Invalid file name." for a bad `rel` (same checks as the other game actions, but the file may
+  be gone); 404 "There is no change for this game." when nothing is pending.
+- `Changes` gets `Undo(system, rel string) bool`.
+
+### 11.3 Upload review: one way to replace (R3, F20, F25)
+
+- The "Options" panel shows "Replace all N existing files" only when N > 1 files have a conflict
+  (with one conflict the box in its row is enough).
+  It is a client-side switch (Alpine, no `name`): it ticks or unticks every per-file box "Replace
+  the existing file". The server only reads the per-file boxes from the new page.
+- The server still accepts `overwrite=1` (custom templates of older versions).
+- The review groups lose their number chips (`step:`): all groups are parts of one form, not
+  steps in a fixed order (F25). This replaces the "number chip on the review steps" rule of 6.2.
+
+### 11.4 Upload: cancel (R4, F23)
+
+- Each row that is waiting or uploading has a button with the `x` icon (`btn btn-icon btn-sm`,
+  `aria-label="Cancel <file name>"`). Waiting: the row is marked cancelled and skipped. Uploading:
+  `xhr.abort()`.
+- While a batch runs, a button "Cancel all" cancels every waiting and uploading row.
+- A cancelled row shows "Cancelled" (`text-dim`), is not an error, and gives no review id. When
+  the batch ends with ids and no error, the page goes to the review as before; when nothing was
+  uploaded, it stays.
+- The leave guard (`beforeunload`) stays as it is.
+- Ruling: the cancel button hides once the file is sent ("Processing …") — why: the server has
+  the file then and is unpacking it; an abort would only hide the result, and the staged upload
+  would be left until it expires — cost if wrong: a large ZIP cannot be stopped while it unpacks.
+
+### 11.5 Controls and dialogs (R5, R6, R7, F8, F27)
+
+- `.radio` is round (`border-radius: 50%`, the dot too). `.check` stays square.
+- All radio choices use the same label style: a bordered row (`border border-line-strong px-3
+  py-2`), as the CPU speed choice. The network mode radios get it too.
+- The "A game is running" dialog (`force_dialog`) follows the confirm dialog: focus on "Cancel",
+  Tab stays in the dialog (`trapFocus`), Escape closes it.
+- Phones (below 768 px): when the bulk bar or the changes banner is fixed at the bottom
+  (`body.selecting` or `body:has(#changes-banner > section)`), the toast stack moves to the top,
+  under the top bar, so a toast never covers "Apply", "Discard" or "Delete selected".
+- Ruling: toasts move to the top instead of above the bar — why: the bar height changes (it
+  wraps, and the banner can grow to 60 % of the screen), and after a delete the toast comes
+  before the banner, so a measured offset would be wrong; the top is free on every page — cost
+  if wrong: a toast covers the top of the list for 6 s.
+- Bars: the RAM and storage bars are green below 80 %, yellow from 80 %, red from 95 % (class by
+  value: `is-ok`, `is-warn`, none). Ruling: thresholds 80/95 — why: a full SD card stops
+  scraping and updates; the red default made a normal state look like an alarm — cost if wrong:
+  two numbers.
+
+### 11.6 Texts and hints (R8, R9, R10, F24, F26)
+
+- TLS banner: the full text (with `./build.sh cert` and the README link) is shown on the
+  Dashboard and the System page only. On every other page one short line: "The TLS certificate
+  expires in N days." with a link "Details" to `/`. An expired certificate shows the full text on
+  every page. Ruling: the banner cannot be closed — why: no client state and no new cookie; the
+  short line costs one row — cost if wrong: one line on each page for up to 30 days.
+- Controllers:
+  - a row "not configured" gets the line "Hold any button on this controller at the
+    EmulationStation start screen to set it up.";
+  - the empty state: "No controller found. Plug one in with USB, or pair a Bluetooth controller
+    below.";
+  - the page title is "Controllers" (it was "Controller").
+- BIOS page: each group heading shows the system's full name from `es_systems.cfg` (the key when
+  unknown). Groups of systems that have games come first and their heading says "· you have
+  games for it". So the dashboard line "N BIOS files for your games are missing" can be found.
+- Ruling: the BIOS page lists the ROM folder of each BIOS system on every load, with the same
+  `listROMs` as the games page — why: at most 11 systems, and only those in `es_systems.cfg`; a
+  second "has any game" walker would be new code for a page that is opened rarely — cost if
+  wrong: a slow BIOS page on a very large library, fixed with an early-stop check.
+- Dashboard "Device": "Free storage" becomes "Storage" with the value "X free of Y"; "Throttle"
+  becomes "CPU speed".
+- F26: the BIOS upload panel says "Max 64 MiB per file" once (the head info), the line below
+  drops "Up to 64 MiB per file.". The Status panel head has no info text, except "Now playing"
+  while a game runs.
+- Logs tab: the source "fail2ban" is labelled "Blocked logins (fail2ban)".
+- Ruling: the raw error stays the last line of a failed job's log (6.5) — why: the log is the
+  technical record, and the owner needs it to find the cause without SSH; the page itself shows only the fixed text —
+  cost if wrong: an English Go error inside the log box.
+
+### 11.7 Tests (round 4)
+
+- Jobs partial: `place=side|bar` with and without running jobs (polling attributes only while
+  jobs run); a bad place is 400; layout has both wrappers and the burger has no `ml-auto`.
+- Undo: delete then undo leaves no change; rename then undo; 404 without a change; bad rel 400;
+  the row markup has "Undo" only for changed rows.
+- Review: no "Replace all" with fewer than two conflicts; with conflicts the switch has no `name`; old
+  `overwrite=1` still replaces; no `chip-num` in the review page.
+- Upload: app.js has `abort()`, "Cancel all", the state "cancelled" and the label "Cancelled";
+  cancelled rows are not errors.
+- CSS: `.radio` round; the network radios use the bordered label; toast offset rule for
+  `body.selecting`; bar class by value.
+- Force dialog: Cancel has the focus effect, the dialog has `trapFocus`.
+- Texts: short TLS line on other pages, full on `/` and `/system`; controllers hints and title;
+  BIOS full names, games-first order; storage and CPU speed labels; one "64 MiB"; Status head
+  without info when no game runs; log source label.
+- Browser: all pages at 360/390/1280 px; the flows undo, upload cancel, live jobs link; Impeccable
+  `detect`; a last critique with the new score.
+
+## 12. Round 5 (after the critique of round 4)
+
+Source: the critique after round 4 (score 30/40). This section fixes its open points. Same rules
+as above: no `priv` command, no root script, no config key, no port change. The ids R11–R17 are
+used in the plan.
+
+### 12.1 Review page: live counts (R11)
+
+- The count line ("N files ready, N files need a decision, N files skipped") follows the form.
+  Alpine counts again on every `change`. The server renders the same line first, so the page is
+  right without JavaScript too.
+- A main file **needs a decision** while one of these is open: it has more than one system and
+  none is chosen; it has a conflict and neither "Replace the existing file" nor "Skip" is
+  ticked; no system accepts it and "Skip" is not ticked; it is a script (`.sh`, its note ends
+  with "This file is a script. …", also after another note) and "Skip" is not ticked — scripts are never ready (README). A ticked "Skip" moves it to
+  **skipped**. All other main files are **ready**. Discarded files (no main file) stay in
+  skipped.
+- Ruling: a file with only a note (for example "folder snes does not accept .nes"), except a
+  script, counts as ready — why: the note is information, there is nothing to choose, and the
+  count line should reach "0 need a decision" when the user is done; scripts keep the README rule
+  (never ready), because they run as programs and Apply is their decision — cost if wrong: one
+  rule in two places. The file still sits in the "Need a decision" group, so the note is seen.
+- The conflict hint follows the box: not ticked → "A file with this name is already there.
+  Replace it, or skip this file." (`text-warn`); ticked → "The existing file will be replaced."
+  (`text-muted`).
+- "Replace all N existing files" (see 11.3) sends a `change` event for each box it
+  ticks, so the hints and the count line follow.
+
+### 12.2 One file picker (R12)
+
+- The file fields of BIOS ("Files"), Controllers ("Import") and System → Updates ("Update file
+  (.esu)") use one partial `file_pick`: a hidden native input (`sr-only`, still `required`, still
+  in the form, `aria-hidden` so screen readers see one control), a button "Choose file" /
+  "Choose files" (`btn`, icon `file-up`, its name is the field label plus its text) and a line
+  with the chosen names (`aria-live`; "No file chosen" in `text-dim` before).
+- A form that is sent while no file is chosen shows the browser's own required message, as now.
+- Ruling: no drop target on these three pages — why: they take one or a few files, and phones
+  cannot drop; the Upload page keeps its drop zone — cost if wrong: a desktop user picks instead
+  of dropping.
+
+### 12.3 Phone tabs and BIOS filter (R13, R17)
+
+- Below 768 px the System tabs wrap to more rows (`flex-wrap`), so every tab is seen. The
+  selected tab keeps its red line. From 768 px they stay one row.
+- Ruling: wrap, not a scroll fade or a select — why: five short labels fit in two rows at
+  360 px, all stay one tap away, and the tab ARIA pattern stays as it is — cost if wrong: the
+  tab bar is two rows high on phones.
+- BIOS "Files" panel: a switch "Show missing only" (`check`, client-side). When on, it hides
+  rows that are OK or optional-and-missing, and groups with no row left. The panel head keeps
+  "N missing". It is shown only when something is missing, and it starts on.
+- Ruling: the switch starts on when files are missing — why: the page is opened to find the
+  missing files; the full list is one tap away — cost if wrong: a user looks for an OK file and
+  must untick.
+
+### 12.4 Texts (R14, R15, R16)
+
+- TLS banner, full text: "The TLS certificate expires in N days. The person who builds the
+  images can make a new one with ./build.sh cert." plus "See the README". The short line of 11.6
+  stays.
+- Dashboard "Device":
+  - "RAM" and "Storage" show "X used of Y", so the text matches the bar (the bar shows the
+    used part). This replaces "X free of Y" of 11.6.
+  - A value that cannot be read shows "Not available" (`text-dim`), not "–" (hostname, CPU
+    temperature, RAM, storage, IP addresses).
+- "EmulationStation is off": the next step is "Autostart is off. On the device screen, type
+  emulationstation and press Enter. All other pages work now."
+
+### 12.5 Tests (round 5)
+
+- Review: `reviewSummary` rule table (choice open, chosen, conflict open, replaced, skipped, no
+  system, note only); the server line uses the rule; rows carry the data the Alpine count needs
+  (`data-review-row`); the conflict hint has both texts; app or template code dispatches
+  `change` in "Replace all".
+- File picker: the three pages use `file_pick`; the native input is `sr-only` and `required`,
+  with the same `name` and `accept` as before; no visible native file input is left.
+- CSS: `.tabs` wraps in the phone media query; BIOS switch markup only with missing files, with
+  `checked`.
+- Texts: TLS full text; "used of" for RAM and storage; "Not available" for the unread values;
+  the new off text.
+- Browser: all pages at 360/390/1280 px; the review count line while ticking; the pickers on
+  touch; the tabs at 360 px; Impeccable `detect`; a last critique.
+
+## 13. Round 6 (after the critique of round 5)
+
+Source: the critiques after rounds 4 and 5 (30 and 29 of 40). Both name the same weak spots:
+phone efficiency on the games list, help that points only to the README, and small error
+prevention gaps. Same rules as above: no `priv` command, no root script, no config key, no port
+change. The ids R18–R24 are used in the plan.
+
+### 13.1 Compact game rows on phones (R18)
+
+- Below 768 px a game row is one line: check box, cover (if any), name, then the actions.
+  "Start" shows only its icon (`play`), its text stays for screen readers (`sr-only`), the
+  button is 44 × 44 px. The "…" button is unchanged. From 768 px "Start" shows its text again.
+- The name block may shrink (`basis-20` on phones, with or without a cover; `basis-56` from
+  768 px). On phones the row gap is 8 px and the cover 40 × 53 px, so a row with a cover or with
+  three buttons fits at 360 px. This replaces the cover rule of 7.2 (`basis-40` only with a cover). The name and the
+  path truncate with an ellipsis and keep their `title`.
+- A renamed row also has "Undo": on phones it shows only its icon (`rotate-ccw`) with the
+  text for screen readers. A row that will be deleted keeps the "Undo" text (it has no other
+  action).
+- Every icon-only button keeps an accessible name with the game: "Start <name>",
+  "Undo change of <name>".
+- Goal: about 67 px per row (75 px with a cover) instead of about 125 px at 390 px width.
+
+### 13.2 Help on the device (R19, R20)
+
+- One short "why" line where the critiques found none:
+  - BIOS subtitle: "Some systems need files from the original console to start games. The list
+    shows which files your games need."
+  - Controllers → Import: "Use a file from Export on another device. It sets the buttons of one
+    controller."
+  - Network → Hotspot panel: "The device makes its own Wi-Fi network. Use it when there is no
+    other Wi-Fi, for example on the road."
+- Dead ends get a next step:
+  - "This image cannot install updates yet." → "This image cannot install updates yet. Move it
+    to the update system once over SSH, or flash a new image. See the README." (the README link
+    stays).
+  - System → Debian packages: "The output is shown live in the job view." → "A job page opens
+    and shows the progress."
+
+### 13.3 Error prevention on forms (R21, R22, R23, R24)
+
+- Review page count line: three badges instead of plain text: "N ready" (`badge-ok`),
+  "N need a decision" (`badge-warn` while N > 0, plain `badge` at 0), "N skipped" (`badge`).
+  The text for screen readers stays one sentence (`aria-live`), as in 12.1.
+- A review row with "Skip" ticked dims its system and name fields (`opacity-50`) and disables
+  them (a disabled field is not sent; the server already ignores the fields of a skipped file).
+- The submit buttons of the three file pickers (BIOS "Upload", Controllers "Import", Update
+  "Upload and check") stay disabled until a file is chosen.
+- A disabled primary button shows as an outline (transparent, muted text), not as a filled
+  block, so it does not look ready to click.
+- Ruling: disable, not hide — why: the button shows what comes next; a disabled button with a
+  file picker next to it is a common pattern — cost if wrong: one more attribute per form.
+- Ruling: skipped fields are disabled — why: then they look and act inactive and the keyboard
+  skips them; the server ignores them anyway — cost if wrong: a user who unticks Skip finds the
+  fields as they were (they are enabled again, their values are kept).
+
+### 13.4 Tests (round 6)
+
+- Games: the Start button has the `sr-only` label class for phones, the full `aria-label`; the
+  name block uses `basis-20` on phones; Undo of a renamed row is compact, of a deleted row not.
+- Texts: the three new hints, the two new next steps; no "job view".
+- Review: the badge markup and the badge class rule (server line and JS); skipped row fields
+  are bound to `skip` (`:disabled`).
+- File pickers: the picker sends the event `picked` on change; the form keeps `picked` and its
+  submit button is bound to it (`:disabled="!picked"`).
+- Browser: game row height at 360 and 390 px ≤ 72 px without a cover, ≤ 80 px with one; all pages at 360/390/1280 px; Impeccable
+  `detect`; a last critique.

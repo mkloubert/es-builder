@@ -50,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <fieldset class="flex flex-wrap gap-3">
     <legend class="sr-only">Top CPU speed</legend>
     {{$cur := .Current}}{{range .Choices}}
-    <label class="flex items-center gap-2 border border-line-strong px-3 py-2 text-sm"><input type="radio" name="value" value="{{.}}"{{if eq . $cur}} checked{{end}} class="radio">{{if eq . "max"}}Max{{else}}{{.}} MHz{{end}}</label>
+    <label class="choice"><input type="radio" name="value" value="{{.}}"{{if eq . $cur}} checked{{end}} class="radio">{{if eq . "max"}}Max{{else}}{{.}} MHz{{end}}</label>
     {{end}}
   </fieldset>
   <button class="btn btn-primary">Save</button>

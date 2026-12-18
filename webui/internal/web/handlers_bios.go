@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"emulationstation/webui/internal/bios"
@@ -39,9 +40,27 @@ type biosRow struct {
 	State    string // ok | missing | mismatch
 }
 
+// Problem reports a row the user must act on: a required file that is
+// missing, or a file with the wrong checksum. "Show missing only" keeps these
+// rows (spec 12.3).
+func (r biosRow) Problem() bool {
+	return r.State == "mismatch" || (r.State == "missing" && !r.Optional)
+}
+
+// Problems reports a group with at least one Problem row.
+func (g biosGroup) Problems() bool {
+	for _, r := range g.Rows {
+		if r.Problem() {
+			return true
+		}
+	}
+	return false
+}
+
 type biosGroup struct {
-	Name string
-	Rows []biosRow
+	Name     string
+	HasGames bool // the system has games; such groups come first (spec 11.6)
+	Rows     []biosRow
 }
 
 type biosView struct {
@@ -63,11 +82,15 @@ func (s *Server) handleBios(w http.ResponseWriter, r *http.Request) {
 	for _, st := range s.bios.Check(s.d.Config().Paths.BIOS) {
 		i, ok := idx[st.System]
 		if !ok {
-			name := st.System
-			if sys, found := systems.ByName(s.systemList(), st.System); found && sys.FullName != "" {
-				name = sys.FullName
+			name, games := st.System, false
+			if sys, found := systems.ByName(s.systemList(), st.System); found {
+				if sys.FullName != "" {
+					name = sys.FullName
+				}
+				files, _ := listROMs(s.d.Config(), sys)
+				games = len(files) > 0
 			}
-			v.Groups = append(v.Groups, biosGroup{Name: name})
+			v.Groups = append(v.Groups, biosGroup{Name: name, HasGames: games})
 			i = len(v.Groups) - 1
 			idx[st.System] = i
 		}
@@ -76,6 +99,15 @@ func (s *Server) handleBios(w http.ResponseWriter, r *http.Request) {
 			v.Missing++
 		}
 	}
+	slices.SortStableFunc(v.Groups, func(a, b biosGroup) int {
+		switch {
+		case a.HasGames == b.HasGames:
+			return 0
+		case a.HasGames:
+			return -1
+		}
+		return 1
+	})
 	s.page(w, r, "bios", "BIOS", v)
 }
 

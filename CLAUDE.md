@@ -177,7 +177,8 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
   small `static/app.js`. No npm and no build step for JS; only the vendored htmx and Alpine.
 - `internal/web/static/app.css` is **generated and git-ignored**:
   `tailwindcss -i assets/input.css -o internal/web/static/app.css --minify`
-  (see `webui/scripts/build.sh`). It must exist before `go build` or `go test`.
+  (see `webui/scripts/build.sh`). It must exist before `go build` or `go test`; a fresh checkout
+  (CI) has none, so `./build.sh test` runs Go on a temp copy that gets it first (`run_go`).
 - Packages: `auth` (Basic Auth + ban after 5 failures), `config` (web.conf), `web` (handlers, SSE,
   gzip), `jobs` (background jobs with progress), `bundle` (check of an `.esu` bundle, staging
   paths, status file), `release` (online check of the GitHub releases, download), `roms` (staging/commit of uploads), `usb` (stick
@@ -306,7 +307,7 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
   `/var/lib/emulationstation-system/update/` (0700) when it is missing; only newer versions are
   accepted, the rollback is the only downgrade; the UI shows "Restart the device to finish the
   update." after every ok. No plain `.deb` upload and no unsigned bundles, on purpose.
-- Workflows (`.github/workflows/`): `test.yml` runs `./build.sh test` on push and pull request;
+- Workflows (`.github/workflows/`): `test.yml` runs `./build.sh test` on branch pushes and pull requests (not on tags);
   `release.yml` runs on tags `webui-vX.Y.Z` (test, bundle matrix, then one `release` job in the
   environment `release` that signs with the secret `UPDATE_SIGNING_KEY` and makes the GitHub
   release). Every `uses:` is pinned to a 40-character commit SHA, `permissions: contents: read` at

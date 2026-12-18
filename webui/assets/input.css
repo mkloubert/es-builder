@@ -107,6 +107,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   .btn-danger { border-color: var(--color-danger-line); color: var(--color-accent-fg); }
   .btn-danger:hover { background: var(--color-danger-fill); border-color: var(--color-accent); }
   .btn-danger.btn-primary, .btn-danger.is-filled { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-bg); }
+  /* A disabled primary button is an outline, so it does not look ready to click (spec 13.3).
+     After all primary rules, so hover and the danger fill do not win. */
+  .btn-primary:disabled, .btn-primary:disabled:hover { background: transparent; color: var(--color-muted); border-color: var(--color-line-strong); }
   .btn-icon { width: 32px; height: 32px; padding: 0; }
 
   .panel { border: 1px solid var(--color-line); }
@@ -171,10 +174,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     background: var(--color-surface); border: 1px solid var(--color-dim); border-radius: 0;
     display: inline-grid; place-content: center; cursor: pointer;
   }
+  .radio { border-radius: 50%; }
+  /* One style for every radio choice: a bordered row (spec 11.5). */
+  .choice {
+    display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-line-strong); font-size: 0.875rem; cursor: pointer;
+  }
+  .choice:has(.radio:checked) { border-color: var(--color-accent); }
   .check:focus, .radio:focus { border-color: var(--color-accent); }
   .check:checked, .radio:checked { background: var(--color-accent); border-color: var(--color-accent); }
   .check:checked::after { content: ""; width: 0.3rem; height: 0.55rem; border: solid var(--color-bg); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
-  .radio:checked::after { content: ""; width: 0.375rem; height: 0.375rem; background: var(--color-bg); }
+  .radio:checked::after { content: ""; width: 0.375rem; height: 0.375rem; background: var(--color-bg); border-radius: 50%; }
 
   .dropzone {
     border: 1px dashed var(--color-line-strong); padding: 2rem 1rem; text-align: center;
@@ -206,6 +216,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   .bar { height: 3px; background: var(--color-line); }
   .bar > * { display: block; height: 100%; background: var(--color-accent); }
   .bar-ok > *, .bar > .is-ok { background: var(--color-ok); }
+  .bar > .is-warn { background: var(--color-warn); }
   /* Indeterminate bar: work without known steps (restart, apt). Static with reduced motion. */
   .bar-indeterminate { position: relative; overflow: hidden; }
   .bar-indeterminate > * { position: absolute; inset-block: 0; width: 30%; background: var(--color-ok); animation: bar-slide 1.4s ease-in-out infinite; }
@@ -346,6 +357,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   }
   body.selecting #changes-banner > section { display: none; }
   body:has(#changes-banner > section) #content, body.selecting #content { padding-bottom: 12rem; }
+  /* One line per game even at 360 px: smaller gaps and covers (spec 13.1). */
+  .game-row { column-gap: 0.5rem; }
+  .game-row .cover { width: 40px; height: 53px; }
+  /* With a bar at the bottom, toasts go to the top, under the top bar (spec 11.5). */
+  /* All System tabs stay in sight: they wrap to a second row (spec 12.3). */
+  .tabs { flex-wrap: wrap; overflow-x: visible; }
+  body.selecting #toasts, body:has(#changes-banner > section) #toasts { top: calc(56px + env(safe-area-inset-top)); bottom: auto; padding-top: 0.5rem; }
 }
 
 @media (pointer: coarse) {

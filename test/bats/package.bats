@@ -157,6 +157,34 @@ setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester GOCACH
   grep -q '^RUN useradd -m -u 1000 -s /bin/bash tester$' "$ROOT/builder/Dockerfile"
 }
 
+@test "run_go: builds app.css in a temp copy, then vet and test there; the repository is not changed" {
+  sed -n '/^run_go()/,/^}/p' "$ROOT/builder/run.sh" >"$BATS_TEST_TMPDIR/fn.sh"
+  [ -s "$BATS_TEST_TMPDIR/fn.sh" ]
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/repo/webui/assets" "$BATS_TEST_TMPDIR/repo/webui/internal/web/static"
+  # the stubs log their call and where they ran; tailwindcss writes its -o file like the real one
+  printf '#!/bin/sh\necho "tailwindcss $* in ${PWD##*/} license=$(test -f ../LICENSE && echo yes)" >>"$LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo css >"$2"; shift; done\n' >"$BATS_TEST_TMPDIR/bin/tailwindcss"
+  printf '#!/bin/sh\necho "go $* in ${PWD##*/} css=$(test -f internal/web/static/app.css && echo yes)" >>"$LOG"\nexit ${GO_EXIT:-0}\n' >"$BATS_TEST_TMPDIR/bin/go"
+  chmod +x "$BATS_TEST_TMPDIR/bin/"*
+  echo license >"$BATS_TEST_TMPDIR/repo/LICENSE"
+  cd "$BATS_TEST_TMPDIR/repo"
+  export LOG="$BATS_TEST_TMPDIR/log"
+  mkdir -p "$BATS_TEST_TMPDIR/t"
+  run env PATH="$BATS_TEST_TMPDIR/bin:/usr/bin:/bin" TMPDIR="$BATS_TEST_TMPDIR/t" bash -c '. "'"$BATS_TEST_TMPDIR"'/fn.sh"; run_go'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$LOG")" = "tailwindcss -i assets/input.css -o internal/web/static/app.css --minify in webui license=yes
+go vet ./... in webui css=yes
+go test -race ./... in webui css=yes" ]
+  # the repository got no app.css, and no temp folder is left
+  [ ! -e webui/internal/web/static/app.css ]
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/t")" ]
+  # a failing go is passed on
+  : >"$LOG"
+  run env PATH="$BATS_TEST_TMPDIR/bin:/usr/bin:/bin" TMPDIR="$BATS_TEST_TMPDIR/t" GO_EXIT=1 bash -c '. "'"$BATS_TEST_TMPDIR"'/fn.sh"; run_go'
+  [ "$status" -ne 0 ]
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/t")" ]
+  [ "$(grep -c '^go test' "$LOG")" -eq 0 ]
+}
+
 # --- pkg_arch, pkg_depends ------------------------------------------------------------
 
 @test "pkg_arch: targets map to Debian architectures" {

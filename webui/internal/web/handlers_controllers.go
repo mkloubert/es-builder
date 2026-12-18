@@ -68,7 +68,7 @@ func (s *Server) handleControllers(w http.ResponseWriter, r *http.Request) {
 		controllers.MarkConfigured(devs, cfg)
 	}
 	v.Devices = devs
-	s.page(w, r, "controllers", "Controller", v)
+	s.page(w, r, "controllers", "Controllers", v)
 }
 
 // findDevice resolves a GUID (with or without name CRC) to a connected device.

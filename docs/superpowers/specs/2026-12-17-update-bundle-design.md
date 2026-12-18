@@ -475,6 +475,14 @@ them at build time already — cost if wrong: a service installed later by hand 
   for the release step, `read` otherwise.
 - The workflow also runs `./build.sh test` on pull requests and pushes (a separate job
   `test`); a release job runs only when `test` passed for the tag.
+- `test.yml` runs on pull requests and on pushes to **branches** only (`branches: ['**']`), not
+  on tag pushes.
+
+Ruling: tag pushes do not start `test.yml` — `release.yml` already runs `./build.sh test` for the
+tag as the gate of the release, so the same commit was tested twice for one tag — cost if wrong:
+a tag push without `release.yml` (a tag that is not `webui-v*`) is not tested; such tags are not
+used. The gate test in `release.yml` stays: a workflow cannot wait for another workflow of the
+same commit, and a tag can point to a commit that was never pushed to a branch.
 
 Ruling: the workflow signs with a key in GitHub secrets (owner decision) — fully automatic
 releases — cost if wrong: whoever takes over the GitHub account or a workflow run can sign root

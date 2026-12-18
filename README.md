@@ -194,7 +194,8 @@ The package never changes device data: passwords, keys, the TLS files, Wi-Fi pro
 
 ### GitHub release workflow (owner setup)
 
-`.github/workflows/test.yml` runs `./build.sh test` on every push and pull request.
+`.github/workflows/test.yml` runs `./build.sh test` on every push to a branch and on every pull
+request. A tag push starts only `release.yml`, which runs the tests itself before the release.
 `.github/workflows/release.yml` runs on a tag `webui-vX.Y.Z`: it tests, builds the bundle of each
 target (unsigned, no secrets), then signs the bundles and makes a GitHub release with them. One
 time setup:

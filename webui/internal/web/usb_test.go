@@ -419,7 +419,7 @@ func TestReviewGroupsManyFiles(t *testing.T) {
 			ready++
 		}
 	}
-	if !strings.Contains(b, "files ready,") || !strings.Contains(b, "need a decision") {
+	if !strings.Contains(b, "files ready,") || !strings.Contains(b, "a decision") {
 		t.Fatalf("no summary: %s", b)
 	}
 	skipped := 0
@@ -428,8 +428,9 @@ func TestReviewGroupsManyFiles(t *testing.T) {
 			skipped++
 		}
 	}
-	// the file with a note and the ZIP's Mario.smc (exists with another size) need a decision
-	want := fmt.Sprintf("%d files ready, 2 files need a decision, %d files skipped", ready-1, skipped)
+	// Spec 12.1: the ZIP's Mario.smc (exists with another size) needs a decision; the file
+	// with only a note counts as ready (it is still shown in the decision group).
+	want := fmt.Sprintf("%d files ready, 1 file needs a decision, %d files skipped", ready, skipped)
 	if !strings.Contains(b, want) {
 		t.Fatalf("summary %q not found; up = %+v", want, up.Files)
 	}
@@ -451,7 +452,7 @@ func TestReviewGroupsManyFiles(t *testing.T) {
 		t.Fatalf("ready input not disabled: %q", readyIn)
 	}
 	oddIn := regexp.MustCompile(`<input[^>]*name="name\|` + id + `\|Odd\.nes"[^>]*>`).FindString(b)
-	if oddIn == "" || strings.Contains(oddIn, "disabled") {
+	if oddIn == "" || strings.Contains(oddIn, " disabled") {
 		t.Fatalf("decision input: %q", oddIn)
 	}
 	if !strings.Contains(b, `data-edit`) {
@@ -488,7 +489,7 @@ func TestReviewSmallUploadIsFlat(t *testing.T) {
 		t.Fatalf("summary missing: %s", b)
 	}
 	in := regexp.MustCompile(`<input[^>]*name="name\|` + id + `\|Game\.sfc"[^>]*>`).FindString(b)
-	if in == "" || strings.Contains(in, "disabled") || strings.Contains(b, "<details") {
+	if in == "" || strings.Contains(in, " disabled") || strings.Contains(b, "<details") {
 		t.Fatalf("small upload must look as before: %q", in)
 	}
 	for q, want := range map[string]string{"1": "1 game was already applied;", "3": "3 games were already applied;"} {
@@ -630,7 +631,8 @@ func TestReviewFlatShowsNoteFirst(t *testing.T) {
 	if strings.Contains(b, "<details") {
 		t.Fatal("6 files must use the flat view")
 	}
-	if !strings.Contains(b, "5 files ready, 1 file needs a decision, 0 files skipped") {
+	// spec 12.1: a note alone is no choice, so all 6 count as ready
+	if !strings.Contains(b, "6 files ready, 0 files need a decision, 0 files skipped") {
 		t.Fatalf("summary missing: %s", b)
 	}
 	odd := strings.Index(b, `name="name|`+id+`|Odd.nes"`)
@@ -649,7 +651,7 @@ func TestReviewFlatShowsNoteFirst(t *testing.T) {
 		}
 	}
 	for _, x := range regexp.MustCompile(`<input[^>]*name="(?:name|skip)\|[^"]*"[^>]*>`).FindAllString(b, -1) {
-		if strings.Contains(x, "disabled") {
+		if strings.Contains(x, " disabled") {
 			t.Fatalf("flat view must not disable inputs: %q", x)
 		}
 	}
@@ -675,7 +677,7 @@ func TestReviewScriptNeedsDecision(t *testing.T) {
 		t.Fatal("note not shown")
 	}
 	in := regexp.MustCompile(`<input[^>]*name="name\|` + id + `\|Doom\.sh"[^>]*>`).FindString(b)
-	if in == "" || strings.Contains(in, "disabled") {
+	if in == "" || strings.Contains(in, " disabled") {
 		t.Fatalf("decision input: %q", in)
 	}
 }
@@ -859,7 +861,8 @@ func TestReviewFlatKeepsCompanionsWithTheirMainFile(t *testing.T) {
 	if !strings.Contains(b[odd:a], "No system accepts this file.") {
 		t.Fatal(`"No system accepts this file." missing on Odd.xyz`)
 	}
-	if strings.Count(b, "A file with this name is already there.") != 1 || strings.Count(b, "No system accepts this file.") != 1 {
+	// count the shown text (">…"); the conflict hint also has it in its x-text (spec 12.1)
+	if strings.Count(b, ">A file with this name is already there.") != 1 || strings.Count(b, "No system accepts this file.") != 1 {
 		t.Fatal("texts on the wrong rows")
 	}
 }

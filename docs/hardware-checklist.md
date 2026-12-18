@@ -177,6 +177,20 @@ warning.
   import can be stopped on its job page, and the sidebar shows "1 job running".
 - [ ] UX pass: the dashboard says "Ready to play" when games are there and no BIOS file is
   missing; with a new, not set up pad it says "1 controller is not set up".
+- [ ] UX round 4 on a phone: delete a game, then tap "Undo" in its row; the row is back to normal
+  and the banner is gone. While the banner or the "N selected" bar is shown, a toast appears at
+  the top, not over the bar.
+- [ ] UX round 4 on a phone: start an upload of a few large files, tap the cross of one file and
+  then "Cancel all"; the files show "Cancelled", and no review page opens when nothing was sent.
+- [ ] UX round 4: start a scrape, then open any page on a second device while it runs; the
+  "1 job running" link goes away within a few seconds after the job ends (no reload).
+- [ ] UX round 5 on a phone: BIOS, Controllers → Import and System → Updates show a "Choose
+  file(s)" button; it opens the file picker of the phone, and the chosen name shows next to it.
+- [ ] UX round 5 on a phone: on the upload review page, tick "Replace the existing file" or
+  "Skip"; the count line at the top changes at once. The System tabs wrap and all are visible.
+- [ ] UX round 6 on a phone: a system page shows one line per game (check box, name, play and
+  "…"); the play button starts the game; a renamed game also shows the undo icon. On the
+  review page a ticked "Skip" greys out the row; "Upload" and "Import" wait for a chosen file.
 - [ ] Redesign on a phone: the upload dropzone accepts a file (tap to choose, or drop on a
   tablet).
 - [ ] Redesign: the fonts render as Bebas Neue (headings), Inter (text) and Geist Mono (labels, buttons), and
@@ -222,7 +236,7 @@ warning.
 ## 6a. CPU speed and heat (Pi 4)
 
 - [ ] `vcgencmd get_throttled` (as root, for example on the console) prints `throttled=0x0`.
-  Expected: the dashboard shows "Not throttled." under "CPU temperature". If the line is
+  Expected: the dashboard shows "Not throttled." in the line "CPU speed". If the line is
   missing, check the journal of `emulationstation-web` for `cpu-throttled` and note it.
 - [ ] System page, tab "CPU": choose 800 MHz, "Save". Expected: the toast "CPU speed limit
   saved.", the text "Top CPU speed: 800 MHz", and

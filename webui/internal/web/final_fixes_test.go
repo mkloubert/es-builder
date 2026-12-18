@@ -79,8 +79,9 @@ func TestEveryPanelHeadIsNumberedWithH2(t *testing.T) {
 			}
 		}
 	}
-	if b := e.get(grouped).Body.String(); !strings.Contains(b, `<summary class="panel-head cursor-pointer"><span class="chip-num">`) {
-		t.Error("grouped review: summary panel heads have no step chip")
+	// spec 11.3: the review groups are parts of one form, not steps
+	if b := e.get(grouped).Body.String(); strings.Contains(b, "chip-num") {
+		t.Error("grouped review: panel heads still have a number chip")
 	}
 	b := e.get("/about").Body.String()
 	if n := strings.Count(b, `<span class="chip-num">`); n != 0 {
@@ -88,17 +89,11 @@ func TestEveryPanelHeadIsNumberedWithH2(t *testing.T) {
 	}
 }
 
-func TestReviewPanelsAreNumbered(t *testing.T) {
+func TestReviewPanelsHaveNoNumbers(t *testing.T) {
 	e := newEnv(t)
 	id := e.stageDir(t, "snes", map[string]string{"A.sfc": "a", "B.sfc": "b"})
-	b := e.get("/upload/" + id).Body.String()
-	for _, want := range []string{`<span class="chip-num">1</span>`, `<span class="chip-num">2</span>`} {
-		if !strings.Contains(b, want) {
-			t.Errorf("review page lacks %q", want)
-		}
-	}
-	if strings.Contains(b, `chip-num">!<`) {
-		t.Error(`review page still has the "!" chip`)
+	if b := e.get("/upload/" + id).Body.String(); strings.Contains(b, "chip-num") {
+		t.Error("review page still has number chips (spec 11.3)")
 	}
 }
 

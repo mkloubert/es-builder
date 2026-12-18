@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,6 +67,19 @@ func (c *Changes) List() []Change {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]Change(nil), c.list...)
+}
+
+// Undo drops the pending change of one ROM; false when there is none (spec 11.2).
+func (c *Changes) Undo(system, rel string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, o := range c.list {
+		if o.System == system && o.Rel == rel {
+			c.list = slices.Delete(c.list, i, i+1)
+			return true
+		}
+	}
+	return false
 }
 
 // Clear drops all pending changes.
@@ -128,7 +142,7 @@ func userMessage(err error) string {
 	case errors.As(err, &ue):
 		return ue.msg
 	case errors.As(err, &ce):
-		return "File(s) already exist: " + strings.Join(ce.Files, ", ") + ". To replace them, tick “Replace all existing files”, or skip these files."
+		return "File(s) already exist: " + strings.Join(ce.Files, ", ") + ". To replace a file, tick “Replace the existing file” in its row, or skip the file."
 	case errors.As(err, &ge):
 		return gamelist.BrokenMessage(ge.Path)
 	case errors.Is(err, roms.ErrUnsafePath):

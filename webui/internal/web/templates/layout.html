@@ -56,14 +56,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <nav class="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-3" aria-label="Main navigation">
     {{template "layout-nav" .NavGroups}}
   </nav>
-  {{if .RunningJobs.Count}}<div class="flex-none border-t border-line px-2.5 py-2">{{template "layout-jobs" .RunningJobs}}</div>{{end}}
+  {{template "jobs-wrap" (jobsWrap "side" .RunningJobs)}}
   <div class="legal flex-none border-t border-line px-[18px] py-4">{{template "layout-legal" .}}</div>
 </aside>
 
 <header class="phonebar md:hidden">
   {{template "layout-logo"}}
-  {{if .RunningJobs.Count}}<span class="ml-auto">{{template "layout-jobs" .RunningJobs}}</span>{{end}}
-  <button type="button" x-ref="burger" class="btn btn-icon{{if not .RunningJobs.Count}} ml-auto{{end}}" aria-label="Open menu"
+  {{template "jobs-wrap" (jobsWrap "bar" .RunningJobs)}}
+  <button type="button" x-ref="burger" class="btn btn-icon" aria-label="Open menu"
     aria-controls="mobile-menu" aria-expanded="false" :aria-expanded="menu" @click="openMenu()">{{icon "menu"}}</button>
 </header>
 
@@ -102,7 +102,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div role="alert" class="banner banner-warn border-x-0 border-t-0 px-4 md:px-6">
     {{icon "triangle-alert"}}
     <span>{{if lt .CertDaysLeft 0}}The TLS certificate has expired.{{else}}The TLS certificate expires in {{.CertDaysLeft}} {{if eq .CertDaysLeft 1}}day{{else}}days{{end}}.{{end}}
-    Build a new certificate with ./build.sh cert. {{if .SourceURL}}<a href="{{.SourceURL}}#readme" target="_blank" rel="noopener" class="underline underline-offset-4">See the README</a>.{{else}}See the README.{{end}}</span>
+    {{- /* The full text on the dashboard and the System page only (spec 11.6). */}}
+    {{if .CertFull}}The person who builds the images can make a new one with ./build.sh cert. {{if .SourceURL}}<a href="{{.SourceURL}}#readme" target="_blank" rel="noopener" class="underline underline-offset-4">See the README</a>.{{else}}See the README.{{end}}
+    {{- else}}<a href="/" class="underline underline-offset-4">Details</a>{{end}}</span>
   </div>
   {{end}}
   {{if .UpdateNote}}
@@ -126,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <footer id="legal" class="legal mx-auto max-w-6xl border-t border-line px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:hidden">{{template "layout-legal" .}}</footer>
 </div>
 
-<div class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-end md:px-6 md:pb-6">
+<div id="toasts" class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-end md:px-6 md:pb-6">
   {{- /* Errors stay until closed and are read out at once; ok and info close after 6 s. */}}
   <div id="toasts-error" role="alert" aria-live="assertive" class="flex w-full flex-col items-center gap-2 md:items-end">
     <template x-for="t in toasts.filter(x => x.kind === 'error')" :key="t.id">{{template "layout-toast"}}</template>
@@ -172,8 +174,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{- /* layout-logo: the EMUSTATION word mark, a link to the dashboard. */ -}}
 {{define "layout-logo"}}<a href="/" class="logo" aria-label="EmuStation Builder, Dashboard">EMU<span class="text-accent">STATION</span></a>{{end}}
 
-{{- /* layout-jobs: link to the newest running job; . is the Page's RunningJobs. */ -}}
-{{define "layout-jobs"}}<a href="/jobs/{{.NewestID}}" class="jobs-link">{{icon "loader-circle"}}<span>{{.Label}}</span></a>{{end}}
 
 {{- /* layout-nav: the nav groups and their entries; . is the list of groups. */ -}}
 {{define "layout-nav"}}{{range .}}

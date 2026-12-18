@@ -155,6 +155,23 @@ run_bats() {
   fi
 }
 
+# run_go : go vet and go test -race on a temp copy of webui/. The copy first gets the generated
+# internal/web/static/app.css (git-ignored, so a fresh checkout has none, and the embedded
+# static files would miss it). The repository is not changed (no root-owned file on the host).
+# LICENSE goes next to the copy, because a test reads ../../../LICENSE.
+run_go() {
+  local tmp rc=0
+  tmp=$(mktemp -d) || return 1
+  cp -a webui "$tmp/webui" && cp LICENSE "$tmp/LICENSE" || rc=1
+  if [ "$rc" -eq 0 ]; then
+    (cd "$tmp/webui" \
+      && tailwindcss -i assets/input.css -o internal/web/static/app.css --minify \
+      && go vet ./... && go test -race ./...) || rc=$?
+  fi
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 # run_lintian : builds a test package (fake web binary) and runs lintian on it. Error tags fail
 # the run, warnings are only printed.
 run_lintian() {
@@ -206,7 +223,7 @@ run_tests() {
   # run_job gives stdin /dev/null: some tests read stdin when it is not a terminal
   run_job run_logged test bats run_bats
   log_info "Go (vet, test -race) ..."
-  run_job run_logged test go bash -c 'cd webui && go vet ./... && go test -race ./...'
+  run_job run_logged test go run_go
   log_info "All tests passed."
 }
 

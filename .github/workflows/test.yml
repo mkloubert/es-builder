@@ -14,12 +14,14 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# Runs the full test suite (./build.sh test, in the builder container) on every push and pull
-# request. It has no secrets and only read access.
+# Runs the full test suite (./build.sh test, in the builder container) on every push to a branch
+# and on every pull request. It has no secrets and only read access. Tag pushes are left out:
+# release.yml tests the tag itself before it builds a release (spec update-bundle 4.13).
 name: test
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
 permissions:

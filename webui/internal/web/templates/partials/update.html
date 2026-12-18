@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{/* The device update section of the System page. It is also the answer of the update POSTs
 and of the status polling (outerHTML swap). It polls every 2 s only while an update runs. */}}
 {{define "update_section"}}<div id="update-section" class="space-y-4"{{if .Running}} hx-get="/partials/update-status" hx-trigger="every 2s [!document.hidden], page-visible from:body" hx-swap="outerHTML"{{end}}>
-{{if .Old}}<p class="text-sm text-muted">This image cannot install updates yet. {{if .SourceURL}}<a href="{{.SourceURL}}#readme" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-fg">See the README</a>.{{else}}See the README.{{end}}</p>
+{{if .Old}}<p class="text-sm text-muted">This image cannot install updates yet. Move it to the update system once over SSH, or flash a new image. {{if .SourceURL}}<a href="{{.SourceURL}}#readme" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-fg">See the README</a>.{{else}}See the README.{{end}}</p>
 {{else}}
 {{if .Installed}}<p class="text-sm text-muted">Installed version: <span class="font-mono">{{.Installed}}</span></p>{{end}}
 {{if .Status}}<div role="status" class="banner {{if eq .StatusKind "ok"}}banner-info{{else if eq .StatusKind "running"}}banner-info{{else}}banner-warn{{end}}">{{if eq .StatusKind "running"}}{{icon "loader-circle"}}{{else if eq .StatusKind "ok"}}{{icon "check"}}{{else}}{{icon "triangle-alert"}}{{end}}<span>{{.Status}}{{if .Hint}} {{.Hint}}{{end}}{{if eq .StatusKind "running"}}<br>The web UI restarts during the update. This page reconnects by itself.{{end}}</span></div>
@@ -41,11 +41,9 @@ and of the status polling (outerHTML swap). It polls every 2 s only while an upd
   <form method="post" action="/system/update/discard" hx-post="/system/update/discard" hx-target="#update-section" hx-swap="outerHTML"><button class="btn">{{icon "x"}}Discard</button></form>
 </div>
 {{else}}
-<form method="post" action="/system/update/upload" enctype="multipart/form-data" hx-post="/system/update/upload" hx-encoding="multipart/form-data" hx-target="#update-section" hx-swap="outerHTML" hx-disabled-elt="find button" class="flex flex-wrap items-end gap-3">
-  <label class="block"><span class="label-mono">Update file (.esu)</span>
-    <input type="file" name="bundle" accept=".esu" required class="mt-1 block text-sm">
-  </label>
-  <button class="btn btn-primary">{{icon "upload"}}Upload and check</button>
+<form x-data="{ picked: false }" @picked="picked = $event.detail.any" method="post" action="/system/update/upload" enctype="multipart/form-data" hx-post="/system/update/upload" hx-encoding="multipart/form-data" hx-target="#update-section" hx-swap="outerHTML" hx-disabled-elt="find button" class="flex flex-wrap items-end gap-3">
+  {{template "file_pick" (filePick "esu" "Update file (.esu)" "bundle" ".esu" false)}}
+  <button :disabled="!picked" class="btn btn-primary">{{icon "upload"}}Upload and check</button>
 </form>
 <p class="text-xs text-dim">You can also copy the file to a USB stick (in the main folder) and choose it on the USB page.</p>
 {{end}}

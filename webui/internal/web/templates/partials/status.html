@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "status"}}<div id="status" class="grid gap-4 md:grid-cols-2" hx-get="/partials/status" hx-trigger="every 5s [!document.body.classList.contains('confirming') &amp;&amp; !document.hidden], page-visible from:body" hx-swap="outerHTML">
   <section class="panel" aria-labelledby="es-title">
-    {{$info := "info:EmulationStation"}}{{if eq .State.Kind "game"}}{{$info = "info:Now playing"}}{{end}}{{template "panel-head" (panelHead "" "Status" "id:es-title" $info)}}
+    {{if eq .State.Kind "game"}}{{template "panel-head" (panelHead "" "Status" "id:es-title" "info:Now playing")}}{{else}}{{template "panel-head" (panelHead "" "Status" "id:es-title")}}{{end}}
     <div class="p-5">
     <div class="flex items-center gap-3">
       {{if eq .State.Kind "game"}}
@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="h-3 w-3 flex-none rounded-full bg-line-strong" aria-hidden="true"></span>
         <div class="min-w-0">
           <p class="font-display text-[28px] leading-none tracking-[0.02em]">EmulationStation is off</p>
-          <p class="mt-1 text-sm text-muted">Autostart is off. Start it on the device screen.</p>
+          <p class="mt-1 text-sm text-muted">Autostart is off. On the device screen, type emulationstation and press Enter. All other pages work now.</p>
         </div>
       {{else}}
         <span class="h-3 w-3 flex-none rounded-full bg-warn" aria-hidden="true"></span>
@@ -80,17 +80,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <section class="panel" aria-labelledby="dev-title">
     {{template "panel-head" (panelHead "" "Device" "id:dev-title")}}
     <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 p-5 text-sm">
-      <dt class="label-mono self-center">Hostname</dt><dd class="text-right font-mono text-[13px]">{{if .Info.Hostname}}{{.Info.Hostname}}{{else}}–{{end}}</dd>
-      <dt class="label-mono self-center">CPU temperature</dt><dd class="text-right font-mono text-[13px]">{{if .Info.HasTemp}}{{printf "%.1f" .Info.TempC}} °C{{else}}–{{end}}</dd>
-      {{with .Throttle}}{{if .Known}}<dt class="label-mono self-center">Throttle</dt><dd class="text-right text-[13px] {{if .Now}}text-warn{{end}}">{{if .NowHeat}}Too hot: the CPU is slowed down now.{{else if .NowPower}}Power is too low: the CPU is slowed down now. Use a stronger power supply.{{else}}Not throttled.{{end}}</dd>{{end}}{{end}}
+      <dt class="label-mono self-center">Hostname</dt><dd class="text-right font-mono text-[13px]">{{if .Info.Hostname}}{{.Info.Hostname}}{{else}}<span class="text-dim">Not available</span>{{end}}</dd>
+      <dt class="label-mono self-center">CPU temperature</dt><dd class="text-right font-mono text-[13px]">{{if .Info.HasTemp}}{{printf "%.1f" .Info.TempC}} °C{{else}}<span class="text-dim">Not available</span>{{end}}</dd>
+      {{with .Throttle}}{{if .Known}}<dt class="label-mono self-center">CPU speed</dt><dd class="text-right text-[13px] {{if .Now}}text-warn{{end}}">{{if .NowHeat}}Too hot: the CPU is slowed down now.{{else if .NowPower}}Power is too low: the CPU is slowed down now. Use a stronger power supply.{{else}}Not throttled.{{end}}</dd>{{end}}{{end}}
       <dt class="label-mono self-center">CPU load</dt><dd class="text-right font-mono text-[13px]">{{printf "%.2f" .Info.Load1}} (1 min)</dd>
       <dt class="label-mono self-center">RAM</dt>
-      <dd class="text-right font-mono text-[13px]">{{if .Info.MemTotal}}{{bytes (sub .Info.MemTotal .Info.MemAvail)}} / {{bytes .Info.MemTotal}}
-        <div class="bar mt-2" role="progressbar" aria-label="RAM used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct (sub .Info.MemTotal .Info.MemAvail) .Info.MemTotal}}"><span style="width:{{pct (sub .Info.MemTotal .Info.MemAvail) .Info.MemTotal}}%"></span></div>{{else}}–{{end}}</dd>
-      <dt class="label-mono self-center">Free storage</dt>
-      <dd class="text-right font-mono text-[13px]">{{if .Info.DiskTotal}}{{bytes .Info.DiskFree}} of {{bytes .Info.DiskTotal}}
-        <div class="bar mt-2" role="progressbar" aria-label="Storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct (sub .Info.DiskTotal .Info.DiskFree) .Info.DiskTotal}}"><span style="width:{{pct (sub .Info.DiskTotal .Info.DiskFree) .Info.DiskTotal}}%"></span></div>{{else}}–{{end}}</dd>
-      <dt class="label-mono self-center">IP addresses</dt><dd class="text-right font-mono text-[13px]">{{if .Info.IPs}}{{range .Info.IPs}}<span class="block">{{.}}</span>{{end}}{{else}}–{{end}}</dd>
+      <dd class="text-right font-mono text-[13px]">{{if .Info.MemTotal}}{{bytes (sub .Info.MemTotal .Info.MemAvail)}} used of {{bytes .Info.MemTotal}}
+        <div class="bar mt-2" role="progressbar" aria-label="RAM used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct (sub .Info.MemTotal .Info.MemAvail) .Info.MemTotal}}"><span class="{{barClass (pct (sub .Info.MemTotal .Info.MemAvail) .Info.MemTotal)}}" style="width:{{pct (sub .Info.MemTotal .Info.MemAvail) .Info.MemTotal}}%"></span></div>{{else}}<span class="text-dim">Not available</span>{{end}}</dd>
+      <dt class="label-mono self-center">Storage</dt>
+      <dd class="text-right font-mono text-[13px]">{{if .Info.DiskTotal}}{{bytes (sub .Info.DiskTotal .Info.DiskFree)}} used of {{bytes .Info.DiskTotal}}
+        <div class="bar mt-2" role="progressbar" aria-label="Storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct (sub .Info.DiskTotal .Info.DiskFree) .Info.DiskTotal}}"><span class="{{barClass (pct (sub .Info.DiskTotal .Info.DiskFree) .Info.DiskTotal)}}" style="width:{{pct (sub .Info.DiskTotal .Info.DiskFree) .Info.DiskTotal}}%"></span></div>{{else}}<span class="text-dim">Not available</span>{{end}}</dd>
+      <dt class="label-mono self-center">IP addresses</dt><dd class="text-right font-mono text-[13px]">{{if .Info.IPs}}{{range .Info.IPs}}<span class="block">{{.}}</span>{{end}}{{else}}<span class="text-dim">Not available</span>{{end}}</dd>
     </dl>
   </section>
 </div>{{end}}

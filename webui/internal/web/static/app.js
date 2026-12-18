@@ -252,7 +252,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // Alpine components.
 
 // uploader: per-file XHR upload with progress; redirects to the review page.
+// Each file can be cancelled, or all at once (spec 11.4).
 window.uploader = function () {
+  // xhrs holds the running request per item key. It is kept out of the
+  // reactive data: a proxied XMLHttpRequest cannot be called.
+  var xhrs = {};
   return {
     items: [],
     ids: [],
@@ -263,10 +267,12 @@ window.uploader = function () {
     get hasError() {
       return this.items.some(function (i) { return i.state === "error"; });
     },
-    // countText: "3 of 12 files uploaded" while a batch runs (spec 8).
+    // countText: "3 of 12 files uploaded" while a batch runs (spec 8);
+    // cancelled files do not count.
     get countText() {
       var n = this.items.filter(function (i) { return i.state === "done" || i.state === "error"; }).length;
-      return n + " of " + this.items.length + " files uploaded";
+      var total = this.items.filter(function (i) { return i.state !== "cancelled"; }).length;
+      return n + " of " + total + " files uploaded";
     },
     // guard asks before the page is left while an upload runs; it is set
     // only while busy.
@@ -277,7 +283,18 @@ window.uploader = function () {
     label: function (it) {
       if (it.state === "uploading" && it.pct >= 100) return "Processing …";
       if (it.state === "uploading") return it.pct + " %";
+      if (it.state === "cancelled") return "Cancelled";
       return it.state === "error" ? "Error" : it.state === "done" ? "Done" : "Waiting";
+    },
+    // cancel stops one file: a waiting file is skipped, a running upload is
+    // aborted. Once the file is sent ("Processing …") the button is hidden.
+    cancel: function (it) {
+      if (it.state === "waiting") it.state = "cancelled";
+      else if (it.state === "uploading" && it.pct < 100 && xhrs[it.key]) xhrs[it.key].abort();
+    },
+    cancelAll: function () {
+      var self = this;
+      this.items.forEach(function (it) { self.cancel(it); });
     },
     drop: function (e) {
       this.over = false;
@@ -309,6 +326,7 @@ window.uploader = function () {
       var self = this;
       return new Promise(function (resolve) {
         var xhr = new XMLHttpRequest();
+        xhrs[it.key] = xhr;
         var fd = new FormData();
         fd.append("file", it.file, it.name);
         it.state = "uploading";
@@ -317,13 +335,18 @@ window.uploader = function () {
         xhr.upload.onprogress = function (e) {
           if (e.lengthComputable) it.pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
         };
+        xhr.onloadend = function () { delete xhrs[it.key]; };
         function fail(msg) {
           it.state = "error";
           it.err = msg;
           resolve();
         }
         xhr.onerror = function () { fail("The device is not reachable."); };
-        xhr.onabort = function () { fail("Aborted."); };
+        xhr.onabort = function () {
+          it.state = "cancelled";
+          it.pct = 0;
+          resolve();
+        };
         xhr.onload = function () {
           var body = {};
           try { body = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
@@ -340,6 +363,31 @@ window.uploader = function () {
       });
     },
   };
+};
+
+// reviewCounts counts the rows of the upload review page (root is its form),
+// with the rule of spec 12.1: a skipped row is
+// skipped; a row with a system to choose, an open conflict, no system or a
+// script needs a decision; every other row is ready. data-skipped on the form counts the
+// discarded files.
+window.reviewCounts = function (root) {
+  var ready = 0, decide = 0, skipped = Number(root.dataset.skipped || 0);
+  root.querySelectorAll("[data-review-row]").forEach(function (row) {
+    var skip = row.querySelector('input[name^="skip|"]');
+    if (skip && skip.checked) { skipped++; return; }
+    var sel = row.querySelector('select[name^="system|"]');
+    var rep = row.querySelector(".replace-one");
+    var open = (sel && sel.required && !sel.value) || (rep && !rep.checked) || row.hasAttribute("data-nosys") || row.hasAttribute("data-script");
+    if (open) decide++; else ready++;
+  });
+  return { ready: ready, decide: decide, skipped: skipped };
+};
+
+// reviewLine is the count line for screen readers, from reviewCounts.
+window.reviewLine = function (root) {
+  var c = window.reviewCounts(root), ready = c.ready, decide = c.decide, skipped = c.skipped;
+  function files(n) { return n + (n === 1 ? " file" : " files"); }
+  return files(ready) + " ready, " + files(decide) + (decide === 1 ? " needs a decision" : " need a decision") + ", " + files(skipped) + " skipped";
 };
 
 // waitRestart: after a restart of the device, wait until the web UI is down

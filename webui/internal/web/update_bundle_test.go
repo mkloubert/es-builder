@@ -383,7 +383,7 @@ func TestUpdateDiscard(t *testing.T) {
 }
 
 func TestUpdateOldImage(t *testing.T) {
-	const want = "This image cannot install updates yet. See the README."
+	const want = "This image cannot install updates yet. Move it to the update system once over SSH, or flash a new image. See the README."
 	for name, setup := range map[string]func(u *updEnv){
 		"no package": func(u *updEnv) { u.fr.errs[dpkgLine] = exitErr(1) },
 		"legacy helper": func(u *updEnv) {

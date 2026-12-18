@@ -112,6 +112,15 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "test.yml runs on branch pushes and pull requests, not on tag pushes (release.yml tests tags)" {
+  local f="$ROOT/.github/workflows/test.yml"
+  run sed -n '/^on:/,/^[a-z]/p' "$f"
+  [[ "$output" == *"pull_request:"* ]]
+  [[ "$output" == *"branches: ['**']"* ]]
+  [[ "$output" != *"tags"* ]]
+  grep -q 'webui-v' "$ROOT/.github/workflows/release.yml"
+}
+
 @test "check-workflows: a missing file is exit 2" {
   run "$CHECK" "$FX/nope.yml"
   [ "$status" -eq 2 ]

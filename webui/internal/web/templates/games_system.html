@@ -42,11 +42,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </div>
   <ul class="list">
     {{range $i, $r := .Rows}}
-    <li class="row row-action flex-wrap {{if .Deleted}}opacity-50{{end}}" x-data="rowMenu()">
+    <li class="row row-action game-row flex-wrap" x-data="rowMenu()">
       {{if .Deleted}}<span class="row-check" aria-hidden="true"></span>{{else}}<label class="row-check"><input type="checkbox" class="check" x-model="sel" value="{{.Rel}}" aria-label="Select {{.Display}}"></label>{{end}}
-      {{if .Media}}<img src="{{mediaURL $.System.Name .Rel}}" loading="lazy" width="48" height="64" alt="" class="cover">{{end}}
-      {{- /* With a cover, basis-40 on phones: box, cover and name fit on one line (spec 7.2). */}}
-      <div class="min-w-0 flex-1 {{if .Media}}basis-40 md:basis-56{{else}}basis-56{{end}}">
+      {{if .Media}}<img src="{{mediaURL $.System.Name .Rel}}" loading="lazy" width="48" height="64" alt="" class="cover{{if .Deleted}} opacity-50{{end}}">{{end}}
+      {{- /* basis-20 on phones: box, cover, name and actions fit on one line (spec 13.1). */}}
+      <div class="min-w-0 flex-1 basis-20 md:basis-56{{if .Deleted}} opacity-50{{end}}">
         <div x-show="!edit">
           <p class="truncate text-[13.5px] font-semibold {{if .Deleted}}line-through{{end}}" title="{{.Display}}">{{.Display}}
             {{if .Renamed}}<span class="badge badge-ok ml-2 align-[2px]">renamed</span>{{end}}
@@ -62,10 +62,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </form>
         {{end}}
       </div>
-      {{if not .Deleted}}
+      {{if .Deleted}}{{template "undo-form" (undoForm $.System.Name .Rel .Display false)}}{{else}}
       <div class="flex flex-none items-center gap-1.5" x-show="!edit">
+        {{if .Renamed}}{{template "undo-form" (undoForm $.System.Name .Rel .Display true)}}{{end}}
         <form method="post" action="/games/{{$.System.Name}}/launch" hx-post="/games/{{$.System.Name}}/launch" hx-swap="none"><input type="hidden" name="rel" value="{{.Rel}}">
-          <button class="btn btn-sm">{{icon "play"}}Start</button></form>
+          {{- /* Icon only on phones, so the row stays one line (spec 13.1). */}}
+          <button class="btn btn-sm max-md:w-11 max-md:justify-center max-md:px-0" aria-label="Start {{.Display}}">{{icon "play"}}<span class="max-md:sr-only">Start</span></button></form>
         <div class="relative" @keydown.escape.stop="if (menu) close()" @click.outside="menu = false">
           <button type="button" x-ref="btn" class="btn btn-sm btn-icon" aria-haspopup="menu" :aria-expanded="menu" aria-label="More actions for {{.Display}}" @click="toggle()">{{icon "ellipsis"}}</button>
           <div x-ref="menu" x-show="menu" x-cloak style="display:none" role="menu" aria-label="Actions for {{.Display}}" class="menu absolute right-0 top-9"
@@ -104,3 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </div>
 {{end}}
 </div>{{end}}
+
+{{- /* undo-form: drops the pending change of one game (spec 11.2). . is an undoForm value. */ -}}
+{{define "undo-form"}}<form method="post" action="/changes/undo" hx-post="/changes/undo" hx-swap="none" class="flex-none"><input type="hidden" name="system" value="{{.System}}"><input type="hidden" name="rel" value="{{.Rel}}">
+  <button class="btn btn-sm{{if .Compact}} max-md:w-11 max-md:justify-center max-md:px-0{{end}}" aria-label="Undo change of {{.Display}}">{{icon "rotate-ccw"}}<span{{if .Compact}} class="max-md:sr-only"{{end}}>Undo</span></button></form>{{end}}

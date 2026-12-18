@@ -109,10 +109,50 @@ type Page struct {
 	Crumb        []string   // breadcrumb parts, for example ["GAMES", "SUPER NINTENDO"]
 	CertWarning  bool
 	CertDaysLeft int
+	CertFull     bool   // full TLS text: dashboard, System page, or expired (spec 11.6)
 	UpdateNote   string // newer version known online ("" = none)
 	SourceURL    string // validated http(s) source link for the footer; "" = none
 	RunningJobs  runningJobs
 	Data         any
+}
+
+// filePick is the data of the "file_pick" partial (spec 12.2).
+type filePick struct {
+	ID, Label, Name, Accept string
+	Multiple                bool
+}
+
+// newFilePick <id> <label> <name> <accept> <multiple> : builds a filePick.
+func newFilePick(id, label, name, accept string, multiple bool) filePick {
+	return filePick{ID: id, Label: label, Name: name, Accept: accept, Multiple: multiple}
+}
+
+// undoForm is the data of the "undo-form" template. Compact shows only the
+// icon on phones (a renamed row, spec 13.1).
+type undoForm struct {
+	System, Rel, Display string
+	Compact              bool
+}
+
+// jobsWrap is the data of the "jobs-wrap" partial: where it sits and the running jobs.
+type jobsWrap struct {
+	Place string // "side" or "bar"
+	Jobs  runningJobs
+}
+
+// newJobsWrap <place> <jobs> : builds a jobsWrap for the layout.
+func newJobsWrap(place string, jobs runningJobs) jobsWrap { return jobsWrap{Place: place, Jobs: jobs} }
+
+// runningJobsNow counts the running jobs for the layout and the jobs partial.
+func (s *Server) runningJobsNow() runningJobs {
+	var r runningJobs
+	if s.d.Jobs == nil {
+		return r
+	}
+	if run := s.d.Jobs.Running(); len(run) > 0 {
+		r.Count, r.NewestID = len(run), run[0].ID
+	}
+	return r
 }
 
 // runningJobs is the "N jobs running" link of the layout (spec 7.1).
@@ -204,7 +244,11 @@ var funcs = template.FuncMap{
 	"systemTabs":  systemTabs,
 	"missingInfo": missingInfo,
 	"readyLine":   newReadyLine,
-	"mediaURL":    mediaURL,
+	"jobsWrap":    newJobsWrap,
+	"undoForm": func(system, rel, display string, compact bool) undoForm {
+		return undoForm{system, rel, display, compact}
+	},
+	"mediaURL": mediaURL,
 	"sub": func(a, b uint64) uint64 {
 		if b > a {
 			return 0
@@ -215,6 +259,9 @@ var funcs = template.FuncMap{
 	"bytes":          humanBytes,
 	"icon":           icon,
 	"pct":            pct,
+	"barClass":       barClass,
+	"hasScriptNote":  hasScriptNote,
+	"filePick":       newFilePick,
 	"gamelistBroken": gamelist.BrokenMessage,
 	"panelHead":      panelHead,
 	"confirmBtn": func(label, action, msg, target string) confirmBtn {
@@ -243,6 +290,18 @@ func icon(name string) (template.HTML, error) {
 		return "", fmt.Errorf("unknown icon %q", name)
 	}
 	return template.HTML(`<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#` + name + `"></use></svg>`), nil
+}
+
+// barClass <pct> : the color class of a usage bar: green below 80 %, yellow
+// from 80 %, red (the default) from 95 % (spec 11.5).
+func barClass(p int) string {
+	switch {
+	case p >= 95:
+		return ""
+	case p >= 80:
+		return "is-warn"
+	}
+	return "is-ok"
 }
 
 // pct <used> <total> : percent of used in total, 0 when total is 0, at most 100.
@@ -409,13 +468,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, name, title string
 	}
 	if info, _ := s.d.Sysinfo.Collect(s.now()); info.HasCert && info.CertDaysLeft < certWarnDays {
 		p.CertWarning, p.CertDaysLeft = true, info.CertDaysLeft
+		p.CertFull = name == "dashboard" || name == "system" || info.CertDaysLeft < 0
 	}
 	p.UpdateNote = s.updateNote()
-	if s.d.Jobs != nil {
-		if run := s.d.Jobs.Running(); len(run) > 0 {
-			p.RunningJobs = runningJobs{Count: len(run), NewestID: run[0].ID}
-		}
-	}
+	p.RunningJobs = s.runningJobsNow()
 	b, err := s.render(name, "layout", p)
 	if err != nil {
 		s.logf("render %s: %v", name, err)

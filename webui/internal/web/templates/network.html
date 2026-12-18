@@ -50,8 +50,8 @@ The confirm text names the result (spec 5.4); htmx reads it when the form is sen
   <section class="panel" aria-labelledby="net-mode-title">
     {{template "panel-head" (panelHead "" "Mode" "id:net-mode-title")}}
     <div class="space-y-3 p-5">
-      <label class="flex items-center gap-2"><input class="radio" type="radio" name="mode" value="client"{{if eq .State.Mode "client"}} checked{{end}} x-model="mode"> <span>Join a Wi-Fi network</span></label>
-      <label class="flex items-center gap-2"><input class="radio" type="radio" name="mode" value="hotspot"{{if eq .State.Mode "hotspot"}} checked{{end}} x-model="mode"> <span>Start a hotspot on this device</span></label>
+      <label class="choice"><input class="radio" type="radio" name="mode" value="client"{{if eq .State.Mode "client"}} checked{{end}} x-model="mode"> <span>Join a Wi-Fi network</span></label>
+      <label class="choice"><input class="radio" type="radio" name="mode" value="hotspot"{{if eq .State.Mode "hotspot"}} checked{{end}} x-model="mode"> <span>Start a hotspot on this device</span></label>
       <p class="text-xs text-dim">You use this page at {{.Host}}. The hotspot address is {{.HotspotAddr}}.</p>
       <p class="text-xs text-dim">Leave a password empty to keep the saved one. If you change a network name, enter its password again.</p>
     </div>
@@ -74,6 +74,7 @@ The confirm text names the result (spec 5.4); htmx reads it when the form is sen
   <section class="panel" aria-labelledby="net-hotspot-title" x-show="mode === 'hotspot'">
     {{template "panel-head" (panelHead "" "Hotspot" "id:net-hotspot-title")}}
     <div class="space-y-4 p-5">
+      <p class="text-sm text-muted">The device makes its own Wi-Fi network. Use it when there is no other Wi-Fi, for example on the road.</p>
       <label class="block"><span class="label-mono">Network name</span>
         <input name="hotspot_ssid" value="{{.State.HotspotSSID}}"{{if .HotspotHint}} placeholder="{{.HotspotHint}}"{{end}} maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
           :disabled="mode !== 'hotspot'" @input="hname = $event.target.value" class="input mt-1 block w-full"></label>

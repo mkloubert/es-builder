@@ -105,8 +105,10 @@ func (s *Server) gamesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /games/{system}/launch", s.handleLaunch)
 	mux.HandleFunc("POST /games/{system}/scrape", s.handleScrape)
 	mux.HandleFunc("GET /partials/changes", s.handleChangesPartial)
+	mux.HandleFunc("GET /partials/jobs", s.handleJobsPartial)
 	mux.HandleFunc("POST /changes/apply", s.handleApply)
 	mux.HandleFunc("POST /changes/discard", s.handleDiscard)
+	mux.HandleFunc("POST /changes/undo", s.handleUndo)
 	mux.HandleFunc("GET /jobs/{id}", s.handleJob)
 	mux.HandleFunc("GET /jobs/{id}/events", s.handleJobEvents)
 	mux.HandleFunc("POST /jobs/{id}/cancel", s.handleJobCancel)
@@ -285,6 +287,16 @@ func (s *Server) handleGames(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChangesPartial(w http.ResponseWriter, r *http.Request) {
 	s.partial(w, http.StatusOK, "changes_banner", s.changesView())
+}
+
+// handleJobsPartial answers the poll of a jobs wrapper (spec 11.1); place is "side" or "bar".
+func (s *Server) handleJobsPartial(w http.ResponseWriter, r *http.Request) {
+	place := r.URL.Query().Get("place")
+	if place != "side" && place != "bar" {
+		http.Error(w, "bad place", http.StatusBadRequest)
+		return
+	}
+	s.partial(w, http.StatusOK, "jobs-wrap", newJobsWrap(place, s.runningJobsNow()))
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
@@ -567,6 +579,22 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 // maxBulk is the most games one bulk action takes.
 const maxBulk = 500
+
+// handleUndo drops the pending change of one game (spec 11.2). The file may be
+// gone already, so only the name is checked, not the folder listing.
+func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
+	sys, ok := systems.ByName(s.systemList(), r.PostFormValue("system"))
+	rel := r.PostFormValue("rel")
+	if !ok || !roms.SafeRel(rel) || slices.ContainsFunc(strings.Split(rel, "/"), func(p string) bool { return !listable(p) }) {
+		s.fail(w, r, http.StatusBadRequest, "Invalid file name.")
+		return
+	}
+	if !s.changes.Undo(sys.Name, rel) {
+		s.fail(w, r, http.StatusNotFound, "There is no change for this game.")
+		return
+	}
+	s.ok(w, r, "Change undone.", "/games/"+url.PathEscape(sys.Name), "changes-updated")
+}
 
 func (s *Server) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	s.changes.Clear()

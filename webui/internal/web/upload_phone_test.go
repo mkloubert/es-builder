@@ -62,7 +62,7 @@ func TestUploadLeaveGuardOnlyWhileBusy(t *testing.T) {
 	for _, want := range []string{
 		`window.addEventListener("beforeunload", this.guard)`,
 		`window.removeEventListener("beforeunload", this.guard)`,
-		`" of " + this.items.length + " files uploaded"`,
+		`" of " + total + " files uploaded"`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js misses %q", want)
@@ -73,5 +73,36 @@ func TestUploadLeaveGuardOnlyWhileBusy(t *testing.T) {
 	}
 	if strings.Contains(js, `"Upload failed (error " + xhr.status`) {
 		t.Error("app.js still shows the raw status code")
+	}
+}
+
+// Uploads can be cancelled, one by one or all at once (spec 11.4).
+func TestUploadCancel(t *testing.T) {
+	e := newEnv(t)
+	b := e.get("/upload").Body.String()
+	for _, want := range []string{
+		`@click="cancel(it)"`, `:aria-label="'Cancel ' + it.name"`,
+		`x-show="it.state === 'waiting' || (it.state === 'uploading' && it.pct < 100)"`,
+		`@click="cancelAll()"`, `>Cancel all</button>`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("upload page misses %q", want)
+		}
+	}
+	js := appJS(t)
+	for _, want := range []string{
+		`xhrs[it.key].abort()`, `it.state === "uploading" && it.pct < 100 && xhrs[it.key]`, `it.state = "cancelled"`, `"Cancelled"`, `cancelAll: function`,
+		`xhr.onabort = function () {`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js misses %q", want)
+		}
+	}
+	if strings.Contains(js, `fail("Aborted.")`) {
+		t.Error("an abort is still shown as an error")
+	}
+	// a cancelled file is no error: hasError only looks at "error"
+	if !strings.Contains(js, `return this.items.some(function (i) { return i.state === "error"; });`) {
+		t.Error("hasError changed")
 	}
 }

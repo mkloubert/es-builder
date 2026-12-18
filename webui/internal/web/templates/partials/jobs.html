@@ -1,0 +1,33 @@
+{{- /*
+EmuStation Builder
+Copyright (C) 2026  Marcel Joachim Kloubert
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+{{- /* jobs-wrap: the running-jobs link of the sidebar (place "side") or the phone bar (place
+"bar"). The wrapper is always there; while jobs run it polls /partials/jobs every 5 s and
+replaces itself, so the count stays true. Without jobs it is empty and does not poll (spec
+11.1). . is a jobsWrap value. */ -}}
+{{define "jobs-wrap"}}{{if eq .Place "side"}}
+  {{- if .Jobs.Count}}<div id="jobs-side" class="flex-none border-t border-line px-2.5 py-2" {{template "jobs-poll" .}}>{{template "jobs-link" .Jobs}}</div>
+  {{- else}}<div id="jobs-side" hidden></div>{{end}}
+{{- else}}
+  {{- if .Jobs.Count}}<span id="jobs-bar" class="ml-auto" {{template "jobs-poll" .}}>{{template "jobs-link" .Jobs}}</span>
+  {{- else}}<span id="jobs-bar" class="ml-auto"></span>{{end}}
+{{- end}}{{end}}
+
+{{- /* jobs-poll: the htmx attributes of a jobs wrapper that polls. */ -}}
+{{define "jobs-poll"}}hx-get="/partials/jobs?place={{.Place}}" hx-trigger="every 5s [!document.hidden]" hx-swap="outerHTML"{{end}}
+
+{{- /* jobs-link: link to the newest running job; . is the Page's RunningJobs. */ -}}
+{{define "jobs-link"}}<a href="/jobs/{{.NewestID}}" class="jobs-link">{{icon "loader-circle"}}<span>{{.Label}}</span></a>{{end}}

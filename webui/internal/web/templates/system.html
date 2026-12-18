@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="panel">
     {{template "panel-head" (panelHead "" "Debian packages")}}
     <div class="space-y-4 p-5">
-      <p class="text-sm text-muted">The output is shown live in the job view.</p>
+      <p class="text-sm text-muted">A job page opens and shows the progress.</p>
       <div class="flex flex-wrap gap-3">
         <form method="post" action="/system/update" hx-post="/system/update" hx-swap="none"><button class="btn">{{icon "refresh-cw"}}Update package lists</button></form>
         <form method="post" action="/system/upgrade" hx-post="/system/upgrade" hx-swap="none" hx-confirm="All installed packages will be upgraded. This can take a long time." data-confirm-label="Upgrade"><button class="btn">{{icon "download"}}Upgrade packages</button></form>

@@ -217,6 +217,9 @@ type reviewView struct {
 	// NeedSystem counts the main files with more than one system: the page
 	// asks the user to choose one for each.
 	NeedSystem int
+	// Conflicts counts the files that would replace an existing file; the
+	// "Replace all" switch is shown only then (spec 11.3).
+	Conflicts int
 
 	// Grouped view for many files.
 	Grouped bool
@@ -252,6 +255,22 @@ func (s *Server) parseIDs(raw string) ([]string, []*roms.Upload, bool) {
 		ups = append(ups, up)
 	}
 	return ids, ups, true
+}
+
+// openChoice reports a main file with a choice still open when the page is
+// shown: a system to choose, a conflict, no system at all, or a script
+// (scripts are never ready, see the README). Any other note alone is no
+// choice (spec 12.1). The count line uses it; the browser counts again with
+// the same rule (reviewLine in app.js).
+func openChoice(f reviewFile) bool {
+	return len(f.Opts) != 1 || f.Conflict || hasScriptNote(f.Note)
+}
+
+// hasScriptNote reports the note of a script. roms puts the script note at
+// the end, after any other note ("folder snes does not accept .sh. This file
+// is a script. ...").
+func hasScriptNote(note string) bool {
+	return strings.HasSuffix(note, roms.NoteScript)
 }
 
 // needsDecision reports a main file that the owner should look at.
@@ -299,8 +318,11 @@ func (s *Server) buildReview(ups []*roms.Upload) reviewView {
 				}
 				if len(f.Candidates) == 1 {
 					rf.Conflict = s.targetExists(f.Candidates[0], f.Name)
+					if rf.Conflict {
+						v.Conflicts++
+					}
 				}
-				if needsDecision(rf) {
+				if openChoice(rf) {
 					v.DecideN++
 				} else {
 					v.ReadyN++

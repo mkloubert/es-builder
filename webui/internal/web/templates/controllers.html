@@ -34,7 +34,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </details>
         </div>
         {{if .Configured}}<span class="badge badge-ok">configured</span>
-        {{else}}<span class="badge badge-warn">not configured</span>{{end}}
+        {{else}}<span class="badge badge-warn">not configured</span>
+        <p class="basis-full text-xs text-muted">Hold any button on this controller at the EmulationStation start screen to set it up.</p>{{end}}
         {{if .Configured}}
         <div class="flex flex-wrap gap-2">
           <a href="/controllers/export?guid={{.GUID}}" class="btn btn-sm">{{icon "download"}}Export</a>
@@ -48,18 +49,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{end}}
     </ul>
     {{else}}
-    <div class="p-4"><div class="empty">{{icon "joystick"}}<p>No controller found.</p></div></div>
+    <div class="p-4"><div class="empty">{{icon "joystick"}}<p>No controller found. Plug one in with USB, or pair a Bluetooth controller below.</p></div></div>
     {{end}}
   </section>
 
   <section class="panel" aria-labelledby="ctl-import-title">
     {{template "panel-head" (panelHead "" "Import" "id:ctl-import-title")}}
-    <form method="post" action="/controllers/import" hx-post="/controllers/import" hx-encoding="multipart/form-data" hx-swap="none" class="flex flex-wrap items-end gap-3 p-5">
-      <label class="block min-w-0 flex-1 basis-60"><span class="label-mono">Import configuration (XML)</span>
-        <input type="file" name="file" accept=".xml,application/xml,text/xml" required class="input mt-1 block w-full file:mr-3 file:border-0 file:bg-raised file:px-3 file:py-1 file:text-fg">
-      </label>
-      <button class="btn btn-primary">{{icon "upload"}}Import</button>
+    <form x-data="{ picked: false }" @picked="picked = $event.detail.any" method="post" action="/controllers/import" hx-post="/controllers/import" hx-encoding="multipart/form-data" hx-swap="none" class="flex flex-wrap items-end gap-3 p-5">
+      {{template "file_pick" (filePick "ctl" "Import configuration (XML)" "file" ".xml,application/xml,text/xml" false)}}
+      <button :disabled="!picked" class="btn btn-primary">{{icon "upload"}}Import</button>
     </form>
+    <p class="px-5 pb-5 text-xs text-dim">Use a file from Export on another device. It sets the buttons of one controller.</p>
   </section>
 
   <section class="panel" aria-labelledby="bt-title">
