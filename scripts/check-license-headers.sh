@@ -21,7 +21,7 @@
 #
 # Excluded: .git, .superpowers, out, secrets, vendor/, testdata/, fixtures/
 # (content is checked by tests), controllers/custom/ (controller exports of the user),
-# webui-custom/ (web UI files of the user),
+# webui-custom/ (web UI files of the user), .work/ (local work files, git-ignored),
 # webui/internal/web/static/fonts and icons.svg (third-party files),
 # Markdown, JSON, go.mod/go.sum, LICENSE, the generated app.css, package/DEBIAN/control.in
 # (a control file cannot have a header), the base package lists package/base-packages/*.list (data
@@ -89,7 +89,7 @@ while IFS= read -r f; do
     printf '%s\n' "${f#./}"
     missing=1
   fi
-done < <(find . \( -path ./.git -o -path ./.superpowers -o -path ./.impeccable -o -path ./out -o -path ./secrets -o -path ./controllers/custom -o -path ./webui-custom -o -path ./webui/internal/web/static/fonts -o -path ./webui/internal/web/static/icons.svg \
+done < <(find . \( -path ./.git -o -path ./.superpowers -o -path ./.impeccable -o -path ./out -o -path ./secrets -o -path ./controllers/custom -o -path ./webui-custom -o -path ./.work -o -path ./webui/internal/web/static/fonts -o -path ./webui/internal/web/static/icons.svg \
   -o -name vendor -o -name testdata -o -name fixtures -o -name node_modules \) -prune -o -type f -print | LC_ALL=C sort)
 
 exit "$missing"

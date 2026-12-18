@@ -21,8 +21,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0a0a0b">
 <title>{{.Title}} · EmuStation Builder</title>
 <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/GeistMono-wght.woff2" as="font" type="font/woff2" crossorigin>
@@ -31,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script src="/static/app.js" defer></script>
 <script src="/static/vendor/htmx.min.js" defer></script>
 <script src="/static/vendor/alpine.min.js" defer></script>
+{{template "theme-head" .}}
 </head>
 <body class="min-h-screen bg-bg font-sans text-fg antialiased selection:bg-accent/30"
   x-data="{ toasts: [], nextId: 1,
@@ -52,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <a href="#content" class="skip-link">Skip to content</a>
 
 <aside id="sidebar" class="fixed inset-y-0 left-0 z-30 hidden w-[220px] flex-col border-r border-line bg-bg md:flex">
-  <div class="flex h-14 flex-none items-center border-b border-line px-[18px]">{{template "layout-logo"}}</div>
+  <div class="flex h-14 flex-none items-center border-b border-line px-[18px]">{{template "theme-logo" .}}</div>
   <nav class="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-3" aria-label="Main navigation">
     {{template "layout-nav" .NavGroups}}
   </nav>
@@ -61,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </aside>
 
 <header class="phonebar md:hidden">
-  {{template "layout-logo"}}
+  {{template "theme-logo" .}}
   {{template "jobs-wrap" (jobsWrap "bar" .RunningJobs)}}
   <button type="button" x-ref="burger" class="btn btn-icon" aria-label="Open menu"
     aria-controls="mobile-menu" aria-expanded="false" :aria-expanded="menu" @click="openMenu()">{{icon "menu"}}</button>
@@ -71,7 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   x-show="menu" x-cloak x-transition.opacity style="display:none"
   @keydown.escape.window="menu && closeMenu()" @keydown.tab.window="menu && trapFocus($event, $el)">
   <div class="phonebar">
-    {{template "layout-logo"}}
+    {{template "theme-logo" .}}
     <button type="button" x-ref="menuClose" class="btn btn-icon ml-auto" aria-label="Close menu" @click="closeMenu()">{{icon "x"}}</button>
   </div>
   <nav class="flex flex-col py-2" aria-label="Main navigation">
@@ -171,7 +170,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 {{end}}
 
-{{- /* layout-logo: the EMUSTATION word mark, a link to the dashboard. */ -}}
+{{- /* layout-logo: the EMUSTATION word mark. The layout now calls theme-logo
+(partials/theme_logo.html); this define stays for custom templates that call it. */ -}}
 {{define "layout-logo"}}<a href="/" class="logo" aria-label="EmuStation Builder, Dashboard">EMU<span class="text-accent">STATION</span></a>{{end}}
 
 

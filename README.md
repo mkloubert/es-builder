@@ -202,10 +202,12 @@ time setup:
 
 1. Make a release key with no passphrase: `ssh-keygen -t ed25519 -N '' -f ~/.ssh/emustation-release`.
 2. In the GitHub repository, make the environment `release` (Settings, Environments) and add
-   yourself as a required reviewer. Under "Deployment branches and tags" allow only the tag
-   pattern `webui-v*`. Add the secret `UPDATE_SIGNING_KEY` to this environment: the
-   content of the private key file. Then delete the private key file from any shared place and
-   keep one copy safe.
+   yourself as a required reviewer. Under "Deployment branches and tags" choose "Selected
+   branches and tags" and add one rule with the ref type **Tag** (not Branch, the default) and
+   the pattern `webui-v*`. Without it the release job stops with "Tag ... is not allowed to
+   deploy to release due to environment protection rules". Add the secret `UPDATE_SIGNING_KEY`
+   to this environment: the content of the private key file. Then delete the private key file
+   from any shared place and keep one copy safe.
 3. Put the public key (`~/.ssh/emustation-release.pub`) into `package/update-signers` as one allowed signer
    line (`release ssh-ed25519 AAAA...`). Only images built after this change trust the key.
 4. Commit the base package lists `package/base-packages/<target>.list` (see above). The bundle job
@@ -620,6 +622,37 @@ give comes from the web service itself.
   `ready`). A custom dashboard without it still works.
 - `UI_DIR` in `/etc/emulationstation-web/web.conf` (default
   `/home/emulationstation/webui-custom`) is the folder. An empty value turns custom files off.
+
+### Themes
+
+A theme changes the look without a copy of `layout.html`. It uses three hook files. Each one
+holds one `define` and gets the page data (`.Title`, `.SourceURL`, …):
+
+| File | Template | Where it is shown | Built-in content |
+|---|---|---|---|
+| `templates/partials/theme_head.html` | `theme-head` | last element of `<head>`, after `app.css` | the `color-scheme` and `theme-color` meta lines |
+| `templates/partials/theme_logo.html` | `theme-logo` | sidebar, phone bar and phone menu | the EMUSTATION word mark |
+| `templates/partials/theme_about.html` | `theme-about` | page "About & licenses", after the third-party licenses | empty |
+
+- Your `theme_head.html` replaces the meta lines too. Give your own `color-scheme` and
+  `theme-color`, or leave them out.
+- Your CSS comes after `app.css`, so it wins. Change the colors with the variables on `:root`
+  (`--color-bg`, `--color-fg`, `--color-accent`, … see `webui/assets/input.css`).
+- Add `?v=<n>` to your CSS link and raise it after each change. Browsers keep static files for
+  one day.
+- Load files only from `/static/`. Files from the internet are blocked.
+- Put the notices of your fonts and images into `theme_about.html`. Ship the license files in
+  `static/`.
+- Do not copy `layout.html` for a theme. A copy does not get later layout changes. An old copy
+  still works and keeps its own head and logo.
+
+Example `templates/partials/theme_head.html`:
+
+```html
+{{define "theme-head"}}<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#1d4ed8">
+<link rel="stylesheet" href="/static/mytheme/theme.css?v=1">{{end}}
+```
 
 ## About & licenses
 

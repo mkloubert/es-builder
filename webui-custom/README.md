@@ -30,4 +30,8 @@ webui-custom/
 - Since the UX pass: remove number chips (`step:<n>`) from copied templates unless the panel is a
   real step; the `toast` event is an object `{"msg", "kind", "field"}`; the dashboard data has a
   new field `Ready` (template `ready`).
+- Themes: replace only the hook files `templates/partials/theme_head.html` (end of `<head>`:
+  your CSS, fonts, favicon, `theme-color`), `theme_logo.html` (the logo) and `theme_about.html`
+  (notices on the About page). Do not copy `layout.html` for a theme. Add `?v=<n>` to your CSS
+  link. See "Themes" in the main `README.md`.
 - See "Custom web UI" in the main `README.md`.

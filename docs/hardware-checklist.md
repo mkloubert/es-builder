@@ -165,6 +165,9 @@ warning.
   Expected: the toast "Web UI reloaded.", the card shows "1 custom files in use", the dashboard
   shows the new text. Then break the file (for example remove `{{end}}`) and reload. Expected: the
   error card, and the built-in dashboard still works.
+- [ ] Theme hooks: with a custom `templates/partials/theme_head.html` that sets
+  `<meta name="theme-color" content="#1d4ed8">`, open the web UI on a phone. Expected: the
+  browser bar is blue. Without the file it is black (`#0a0a0b`).
 - [ ] Redesign on a phone: the menu button opens and closes the menu. With a keyboard, Escape
   closes the menu.
 - [ ] Redesign on a phone: the "..." menus open and close, and their entries can be tapped.

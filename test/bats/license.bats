@@ -45,6 +45,16 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "check-license-headers skips .work/ (local work files, git-ignored)" {
+  mkdir -p "$BATS_TEST_TMPDIR/r/scripts" "$BATS_TEST_TMPDIR/r/.work/x"
+  cp "$ROOT/scripts/check-license-headers.sh" "$BATS_TEST_TMPDIR/r/scripts/"
+  cp "$ROOT/build.sh" "$BATS_TEST_TMPDIR/r/build.sh"
+  echo 'echo hi' >"$BATS_TEST_TMPDIR/r/.work/x/tool.sh"
+  echo 'a { color: red }' >"$BATS_TEST_TMPDIR/r/.work/x/a.css"
+  run "$BATS_TEST_TMPDIR/r/scripts/check-license-headers.sh"
+  [ "$status" -eq 0 ]
+}
+
 @test "check-license-headers skips the base package lists, but not other files in package/" {
   mkdir -p "$BATS_TEST_TMPDIR/r/scripts" "$BATS_TEST_TMPDIR/r/package/base-packages" "$BATS_TEST_TMPDIR/r/package/etc"
   cp "$ROOT/scripts/check-license-headers.sh" "$BATS_TEST_TMPDIR/r/scripts/"
