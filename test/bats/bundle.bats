@@ -744,7 +744,12 @@ load_step() {
   chroot_run() { :; }
   fake_admindir "$T/root/var/lib/dpkg"
   TARGET_MNT="$T/root" OUT_DIR="$T/out"
-  # the repository's placeholder has no packages: the new list is used, with a hint
+  # a placeholder list without packages (own copy, the real lists of the repository may be full):
+  # the new list is used, with a hint
+  ROOT="$T/repo"
+  mkdir -p "$ROOT/package/base-packages" "$ROOT/provision/common"
+  : >"$ROOT/provision/common/purged-packages.list"
+  printf '# Placeholder: no packages yet.\n' >"$ROOT/package/base-packages/vm-arm64.list"
   run app_base_list vm-arm64
   [ "$status" -eq 0 ]
   [[ $output == *"has no packages yet"* ]]
@@ -752,9 +757,6 @@ load_step() {
   app_base_list vm-arm64 2>/dev/null
   [ "$APP_BASE_LIST" = "$T/out/base-packages-vm-arm64.list" ]
   # a committed list with packages is used; a difference gives a warning
-  ROOT="$T/repo"
-  mkdir -p "$ROOT/package/base-packages" "$ROOT/provision/common"
-  : >"$ROOT/provision/common/purged-packages.list"
   cp "$T/out/base-packages-vm-arm64.list" "$ROOT/package/base-packages/vm-arm64.list"
   run app_base_list vm-arm64
   [[ $output != *"WARNING"* ]]

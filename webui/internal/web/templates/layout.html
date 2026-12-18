@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <title>{{.Title}} · EmuStation Builder</title>
 <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/GeistMono-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/BebasNeue-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 <script src="/static/vendor/htmx.min.js" defer></script>
@@ -33,30 +34,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </head>
 <body class="min-h-screen bg-bg font-sans text-fg antialiased selection:bg-accent/30"
   x-data="{ toasts: [], nextId: 1,
-    toast(msg) { const id = this.nextId++; this.toasts.push({ id, msg }); setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id) }, 6000) },
+    toast(d, src) { const t = toastValue(d); if (!t.msg) return; const id = this.nextId++; this.toasts.push({ id, msg: t.msg, kind: t.kind });
+      while (this.toasts.length > 4) { const i = this.toasts.findIndex(x => x.kind !== 'error'); this.toasts.splice(i < 0 ? 0 : i, 1) }
+      if (t.kind !== 'error') setTimeout(() => this.closeToast(id), 6000);
+      if (t.field) fieldError(src, t.field, t.msg) },
+    closeToast(id) { this.toasts = this.toasts.filter(t => t.id !== id) },
     menu: false,
     openMenu() { this.menu = true; this.$nextTick(() => this.$refs.menuClose.focus()) },
     closeMenu() { this.menu = false; this.$nextTick(() => this.$refs.burger.focus()) },
-    dialog: { open: false, message: '', proceed: null, danger: false, back: null },
-    ask(d) { this.dialog = { open: true, message: d.message, proceed: d.proceed, danger: !!d.danger, back: document.activeElement } },
+    dialog: { open: false, message: '', label: '', proceed: null, danger: false, back: null },
+    ask(d) { this.dialog = { open: true, message: d.message, label: d.label || '', proceed: d.proceed, danger: !!d.danger, back: document.activeElement } },
     closeDialog() { const b = this.dialog.back; this.dialog.open = false; if (b && document.body.contains(b)) this.$nextTick(() => b.focus()) },
     yes() { const p = this.dialog.proceed; this.closeDialog(); if (p) p() } }"
   x-effect="document.body.classList.toggle('confirming', dialog.open); document.body.classList.toggle('menu-open', menu)"
-  @toast.window="toast($event.detail.value)"
+  @toast.window="toast($event.detail, $event.target)"
   @ask-confirm.window="ask($event.detail)">
 <a href="#content" class="skip-link">Skip to content</a>
 
 <aside id="sidebar" class="fixed inset-y-0 left-0 z-30 hidden w-[220px] flex-col border-r border-line bg-bg md:flex">
   <div class="flex h-14 flex-none items-center border-b border-line px-[18px]">{{template "layout-logo"}}</div>
   <nav class="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-3" aria-label="Main navigation">
-    {{template "layout-nav" .Nav}}
+    {{template "layout-nav" .NavGroups}}
   </nav>
+  {{if .RunningJobs.Count}}<div class="flex-none border-t border-line px-2.5 py-2">{{template "layout-jobs" .RunningJobs}}</div>{{end}}
   <div class="legal flex-none border-t border-line px-[18px] py-4">{{template "layout-legal" .}}</div>
 </aside>
 
 <header class="phonebar md:hidden">
   {{template "layout-logo"}}
-  <button type="button" x-ref="burger" class="btn btn-icon ml-auto" aria-label="Open menu"
+  {{if .RunningJobs.Count}}<span class="ml-auto">{{template "layout-jobs" .RunningJobs}}</span>{{end}}
+  <button type="button" x-ref="burger" class="btn btn-icon{{if not .RunningJobs.Count}} ml-auto{{end}}" aria-label="Open menu"
     aria-controls="mobile-menu" aria-expanded="false" :aria-expanded="menu" @click="openMenu()">{{icon "menu"}}</button>
 </header>
 
@@ -68,7 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <button type="button" x-ref="menuClose" class="btn btn-icon ml-auto" aria-label="Close menu" @click="closeMenu()">{{icon "x"}}</button>
   </div>
   <nav class="flex flex-col py-2" aria-label="Main navigation">
-    {{template "layout-nav" .Nav}}
+    {{template "layout-nav" .NavGroups}}
   </nav>
   <div class="legal mt-auto border-t border-line px-[18px] pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{{template "layout-legal" .}}</div>
 </div>
@@ -82,20 +89,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <li class="flex min-w-0 items-center">
             {{- if $i}}<span class="px-2 text-line-strong" aria-hidden="true">/</span>{{end -}}
             {{- if $.IsLastCrumb $i}}<span class="truncate text-fg" aria-current="page">{{$c}}</span>
-            {{- else if and (eq $i 1) $.SectionHref}}<a href="{{$.SectionHref}}" class="text-muted underline-offset-4 hover:text-fg hover:underline">{{$c}}</a>
-            {{- else}}<span class="{{if and (eq $i 0) $.Section}}text-accent-fg{{end}}">{{$c}}</span>{{end -}}
+            {{- else if and (eq $i 0) $.SectionHref}}<a href="{{$.SectionHref}}" class="text-muted underline-offset-4 hover:text-fg hover:underline">{{$c}}</a>
+            {{- else}}<span>{{$c}}</span>{{end -}}
           </li>
           {{- end}}
         </ol>
       </nav>
-      <div class="topbar-actions">{{block "actions" .}}{{end}}</div>
+      <div class="topbar-actions hidden md:flex">{{block "actions" .}}{{end}}</div>
     </div>
   </div>
   {{if .CertWarning}}
   <div role="alert" class="banner banner-warn border-x-0 border-t-0 px-4 md:px-6">
     {{icon "triangle-alert"}}
     <span>{{if lt .CertDaysLeft 0}}The TLS certificate has expired.{{else}}The TLS certificate expires in {{.CertDaysLeft}} {{if eq .CertDaysLeft 1}}day{{else}}days{{end}}.{{end}}
-    Please renew it, or browsers will warn about the connection.</span>
+    Build a new certificate with ./build.sh cert. {{if .SourceURL}}<a href="{{.SourceURL}}#readme" target="_blank" rel="noopener" class="underline underline-offset-4">See the README</a>.{{else}}See the README.{{end}}</span>
   </div>
   {{end}}
   {{if .UpdateNote}}
@@ -104,24 +111,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span>Version {{.UpdateNote}} is available. <a href="/system#updates" class="underline underline-offset-4">Go to the update page.</a></span>
   </div>
   {{end}}
+  <div id="offline-banner" role="status" class="banner banner-info border-x-0 border-t-0 px-4 md:px-6" hidden>
+    {{icon "loader-circle"}}<span>The device is not reachable. This page reconnects by itself.</span>
+  </div>
   <main id="content" tabindex="-1" class="mx-auto max-w-6xl px-4 pt-6 pb-12 focus:outline-none md:px-6 md:pt-8">
     <div class="mb-6 md:mb-8">
       <h1 class="font-display text-[40px] leading-[0.9] tracking-[0.02em] md:text-[56px]">{{.Title}}</h1>
       <p class="mt-2 text-[13px] text-muted empty:hidden">{{block "subtitle" .}}{{end}}</p>
+      {{- /* Phones show the page actions under the subtitle, not in the top bar (spec 8). */}}
+      <div class="page-actions md:hidden">{{template "actions" .}}</div>
     </div>
     {{template "content" .}}
   </main>
   <footer id="legal" class="legal mx-auto max-w-6xl border-t border-line px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:hidden">{{template "layout-legal" .}}</footer>
 </div>
 
-<div class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-end md:px-6 md:pb-6" aria-live="polite">
-  <template x-for="t in toasts" :key="t.id">
-    <div class="toast pointer-events-auto flex w-full max-w-sm items-start gap-3 border border-l-2 border-line-strong border-l-accent bg-raised py-2 pr-2 pl-4 text-[13px] text-fg"
-      x-transition>
-      <span class="flex-1 py-1.5" x-text="t.msg"></span>
-      <button type="button" class="btn btn-icon border-transparent text-dim hover:text-fg" aria-label="Close" @click="toasts = toasts.filter(x => x.id !== t.id)">{{icon "x"}}</button>
-    </div>
-  </template>
+<div class="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-end md:px-6 md:pb-6">
+  {{- /* Errors stay until closed and are read out at once; ok and info close after 6 s. */}}
+  <div id="toasts-error" role="alert" aria-live="assertive" class="flex w-full flex-col items-center gap-2 md:items-end">
+    <template x-for="t in toasts.filter(x => x.kind === 'error')" :key="t.id">{{template "layout-toast"}}</template>
+  </div>
+  <div id="toasts-status" aria-live="polite" class="flex w-full flex-col items-center gap-2 md:items-end">
+    <template x-for="t in toasts.filter(x => x.kind !== 'error')" :key="t.id">{{template "layout-toast"}}</template>
+  </div>
 </div>
 
 <div id="modal-slot"></div>
@@ -132,24 +144,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="toast w-full max-w-sm border border-line-strong bg-raised" @click.outside="dialog.open && closeDialog()">
     <div class="flex items-center gap-2 border-b border-line px-5 py-3.5">
       <span class="text-accent-fg" x-show="dialog.danger">{{icon "triangle-alert"}}</span>
-      <h2 id="confirm-title" class="font-mono text-[11px] font-semibold uppercase tracking-[0.14em]">Are you sure?</h2>
+      <h2 id="confirm-title" class="label-mono font-semibold text-fg">Are you sure?</h2>
     </div>
     <p id="confirm-msg" class="px-5 py-5 text-sm text-fg" x-text="dialog.message"></p>
     <div class="flex justify-end gap-2 border-t border-line px-5 py-4">
-      <button type="button" class="btn" @click="closeDialog()">Cancel</button>
-      <button type="button" class="btn" :class="dialog.danger ? 'btn-danger btn-primary' : 'btn-primary'" @click="yes()" x-effect="if (dialog.open) $nextTick(() => $el.focus())">Confirm</button>
+      {{- /* A danger dialog starts on Cancel, so Enter never runs the destructive action (spec 5.1). */}}
+      <button type="button" class="btn" @click="closeDialog()" x-effect="if (dialog.open &amp;&amp; dialog.danger) $nextTick(() => $el.focus())">Cancel</button>
+      <button type="button" class="btn" :class="dialog.danger ? 'btn-danger btn-primary' : 'btn-primary'" @click="yes()" x-effect="if (dialog.open &amp;&amp; !dialog.danger) $nextTick(() => $el.focus())" x-text="dialog.label || 'Confirm'">Confirm</button>
     </div>
   </div>
 </div>
 </body>
 </html>{{end}}
 
+{{- /* layout-toast: one toast; t is the Alpine toast object {id, msg, kind}. */ -}}
+{{define "layout-toast"}}
+    <div class="toast pointer-events-auto flex w-full max-w-sm items-start gap-3 border border-l-2 border-line-strong bg-raised py-2 pr-2 pl-3 text-[13px] text-fg"
+      :class="'toast-' + t.kind" x-transition>
+      <span class="toast-icon flex-none pt-2" aria-hidden="true">
+        <span x-show="t.kind === 'ok'">{{icon "check"}}</span><span x-show="t.kind === 'error'">{{icon "circle-alert"}}</span><span x-show="t.kind === 'info'">{{icon "info"}}</span>
+      </span>
+      <span class="flex-1 py-1.5" x-text="t.msg"></span>
+      <button type="button" class="btn btn-icon border-transparent text-dim hover:text-fg" aria-label="Close" @click="closeToast(t.id)">{{icon "x"}}</button>
+    </div>
+{{end}}
+
 {{- /* layout-logo: the EMUSTATION word mark, a link to the dashboard. */ -}}
 {{define "layout-logo"}}<a href="/" class="logo" aria-label="EmuStation Builder, Dashboard">EMU<span class="text-accent">STATION</span></a>{{end}}
 
-{{- /* layout-nav: the numbered nav entries; . is the list of nav items. */ -}}
+{{- /* layout-jobs: link to the newest running job; . is the Page's RunningJobs. */ -}}
+{{define "layout-jobs"}}<a href="/jobs/{{.NewestID}}" class="jobs-link">{{icon "loader-circle"}}<span>{{.Label}}</span></a>{{end}}
+
+{{- /* layout-nav: the nav groups and their entries; . is the list of groups. */ -}}
 {{define "layout-nav"}}{{range .}}
-    <a href="{{.Href}}" {{if .Active}}aria-current="page"{{end}} class="nav-link">{{icon .Icon}}<span>{{.Label}}</span><span class="nav-num" aria-hidden="true">{{printf "%02d" .N}}</span></a>
+    <p class="nav-group label-mono">{{.Label}}</p>
+    {{- range .Items}}
+    <a href="{{.Href}}" {{if .Active}}aria-current="page"{{end}} class="nav-link">{{icon .Icon}}<span>{{.Label}}</span></a>
+    {{- end}}
 {{- end}}{{end}}
 
 {{- /* layout-legal: copyright, license and source links; . is the Page. */ -}}

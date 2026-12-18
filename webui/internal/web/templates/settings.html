@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{define "content"}}{{with .Data}}
 <div class="grid items-start gap-5 lg:grid-cols-2">
   <section class="panel" aria-labelledby="set-admin-title">
-    {{template "panel-head" (panelHead "01" "Admin access" "id:set-admin-title" "info:Web UI")}}
+    {{template "panel-head" (panelHead "" "Admin access" "id:set-admin-title")}}
     <form method="post" action="/settings/password" hx-post="/settings/password" hx-swap="none" class="space-y-4 p-5" autocomplete="off">
       <label class="block"><span class="label-mono">User name</span>
         <input name="user" value="{{.WebUser}}" required autocomplete="username" class="input mt-1 block w-full"></label>
@@ -32,13 +32,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </form>
   </section>
   <section class="panel" aria-labelledby="set-ss-title">
-    {{template "panel-head" (panelHead "02" "ScreenScraper" "id:set-ss-title" "info:Scraping")}}
+    {{template "panel-head" (panelHead "" "ScreenScraper" "id:set-ss-title")}}
     <form method="post" action="/settings/screenscraper" hx-post="/settings/screenscraper" hx-swap="none" class="space-y-4 p-5" autocomplete="off">
       <label class="block"><span class="label-mono">User name</span>
         <input name="user" value="{{.SSUser}}" autocomplete="off" class="input mt-1 block w-full"></label>
       <label class="block"><span class="label-mono">Password</span>
         <input type="password" name="pass" autocomplete="new-password" placeholder="{{if .SSPassSet}}Saved – leave empty to keep it{{else}}Not set yet{{end}}" class="input mt-1 block w-full"></label>
-      <button class="btn">Save</button>
+      <button class="btn btn-primary">Save</button>
     </form>
   </section>
 </div>

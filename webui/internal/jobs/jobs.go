@@ -65,7 +65,43 @@ type Job struct {
 	Err      string    `json:"err,omitempty"`
 	Link     string    `json:"link,omitempty"` // page with the job's result, e.g. a review page
 	Created  time.Time `json:"created"`
+	// Cancelable: the user may stop the job (scrape, USB import; never apt).
+	Cancelable bool `json:"cancelable,omitempty"`
+	// Steps: the job reports real progress. False (apt) means the page shows
+	// "Running …" and no percent.
+	Steps bool `json:"steps"`
 }
+
+// UnmarshalJSON reads a job. A job saved by an older version has no "steps"
+// key; it had real progress, so Steps is then true.
+func (j *Job) UnmarshalJSON(b []byte) error {
+	type plain Job // no methods: no recursion
+	v := plain{Steps: true}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*j = Job(v)
+	return nil
+}
+
+// Errors of Cancel.
+var (
+	ErrNotFound      = errors.New("jobs: no such job")
+	ErrNotCancelable = errors.New("jobs: this job cannot be stopped")
+	ErrFinished      = errors.New("jobs: the job has already ended")
+)
+
+// Option sets a property of a job at Submit.
+type Option func(*Job)
+
+// Cancelable lets the user stop the job.
+func Cancelable() Option { return func(j *Job) { j.Cancelable = true } }
+
+// NoSteps marks a job without real progress (the page shows "Running …").
+func NoSteps() Option { return func(j *Job) { j.Steps = false } }
+
+// WithLink sets the page to go to after the job (for example "Back to games").
+func WithLink(url string) Option { return func(j *Job) { j.Link = url } }
 
 // Reporter lets a running job report progress and log lines.
 type Reporter interface {
@@ -83,9 +119,11 @@ type Linker interface {
 type Event struct{ Job Job }
 
 type entry struct {
-	job  Job
-	fn   func(ctx context.Context, r Reporter) error
-	subs map[int]chan Event
+	job      Job
+	fn       func(ctx context.Context, r Reporter) error
+	subs     map[int]chan Event
+	cancel   context.CancelFunc // set while the job runs
+	canceled bool               // the user stopped the job
 }
 
 // Queue runs submitted jobs one at a time in FIFO order.
@@ -127,6 +165,8 @@ func NewQueue(stateFile string) (*Queue, error) {
 			j.Status = StatusAborted
 			if j.Err == "" {
 				j.Err = "interrupted by restart"
+				// The page shows no raw error; the log says why (like execute).
+				j.Log = append(j.Log, "Error: "+j.Err)
 			}
 			changed = true
 		}
@@ -148,12 +188,13 @@ func newID() string {
 }
 
 // Submit enqueues a job and returns its initial snapshot.
-func (q *Queue) Submit(kind, title string, fn func(ctx context.Context, r Reporter) error) Job {
-	q.mu.Lock()
-	e := &entry{
-		job: Job{ID: newID(), Kind: kind, Title: title, Status: StatusQueued, Log: []string{}, Created: time.Now()},
-		fn:  fn,
+func (q *Queue) Submit(kind, title string, fn func(ctx context.Context, r Reporter) error, opts ...Option) Job {
+	j := Job{ID: newID(), Kind: kind, Title: title, Status: StatusQueued, Log: []string{}, Created: time.Now(), Steps: true}
+	for _, o := range opts {
+		o(&j)
 	}
+	q.mu.Lock()
+	e := &entry{job: j, fn: fn}
 	q.entries = append(q.entries, e)
 	q.trimLocked()
 	q.persistLocked()
@@ -287,6 +328,50 @@ func (q *Queue) findLocked(id string) *entry {
 	return nil
 }
 
+// Cancel stops a queued or running job that is cancelable. A queued job ends
+// aborted at once and never runs; a running job gets its context cancelled
+// and ends aborted when its function returns.
+func (q *Queue) Cancel(id string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	e := q.findLocked(id)
+	switch {
+	case e == nil:
+		return ErrNotFound
+	case e.job.Status.terminal():
+		return ErrFinished
+	case !e.job.Cancelable:
+		return ErrNotCancelable
+	}
+	if e.job.Status == StatusQueued {
+		e.job.Status = StatusAborted
+		e.job.Log = appendLog(e.job.Log, "Stopped by the user.")
+		e.fn = nil
+		q.trimLocked()
+		q.persistLocked()
+		q.notifyLocked(e)
+		return nil
+	}
+	e.canceled = true
+	if e.cancel != nil {
+		e.cancel()
+	}
+	return nil
+}
+
+// Running returns the jobs that are queued or running, newest first.
+func (q *Queue) Running() []Job {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var out []Job
+	for i := len(q.entries) - 1; i >= 0; i-- {
+		if !q.entries[i].job.Status.terminal() {
+			out = append(out, snapshot(q.entries[i]))
+		}
+	}
+	return out
+}
+
 // List returns all kept jobs, newest first.
 func (q *Queue) List() []Job {
 	q.mu.Lock()
@@ -358,11 +443,7 @@ func (r reporter) Logf(format string, a ...any) {
 	if r.e.job.Status != StatusRunning {
 		return
 	}
-	l := append(r.e.job.Log, line)
-	if len(l) > maxLogLines {
-		l = append([]string(nil), l[len(l)-maxLogLines:]...)
-	}
-	r.e.job.Log = l
+	r.e.job.Log = appendLog(r.e.job.Log, line)
 	r.q.notifyLocked(r.e)
 }
 
@@ -414,17 +495,31 @@ func (q *Queue) nextQueued() *entry {
 }
 
 func (q *Queue) execute(ctx context.Context, e *entry) {
+	jctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	q.mu.Lock()
+	// nextQueued gave up the lock: a Cancel in between has already ended
+	// the job (aborted, fn nil). Then there is nothing to run.
+	if e.job.Status != StatusQueued || e.fn == nil {
+		q.mu.Unlock()
+		return
+	}
 	e.job.Status = StatusRunning
+	e.cancel = cancel
 	q.persistLocked()
 	q.notifyLocked(e)
 	q.mu.Unlock()
 
-	err := runSafely(ctx, e.fn, reporter{q, e})
+	err := runSafely(jctx, e.fn, reporter{q, e})
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	e.cancel = nil
 	switch {
+	case err != nil && e.canceled:
+		// stopped by the user: not an error, whatever the function returned
+		e.job.Status = StatusAborted
+		e.job.Log = appendLog(e.job.Log, "Stopped by the user.")
 	case err != nil && ctx.Err() != nil:
 		e.job.Status = StatusAborted
 		if !errors.Is(err, context.Canceled) {
@@ -437,10 +532,24 @@ func (q *Queue) execute(ctx context.Context, e *entry) {
 		e.job.Status = StatusDone
 		e.job.Progress = 1
 	}
+	// The web UI shows a fixed text for a failed job (never raw error text);
+	// the error itself is the last log line.
+	if e.job.Err != "" {
+		e.job.Log = appendLog(e.job.Log, "Error: "+e.job.Err)
+	}
 	e.fn = nil
 	q.trimLocked()
 	q.persistLocked()
 	q.notifyLocked(e)
+}
+
+// appendLog adds a line and keeps the last maxLogLines lines.
+func appendLog(l []string, line string) []string {
+	l = append(l, line)
+	if len(l) > maxLogLines {
+		l = append([]string(nil), l[len(l)-maxLogLines:]...)
+	}
+	return l
 }
 
 func runSafely(ctx context.Context, fn func(context.Context, Reporter) error, r Reporter) (err error) {

@@ -1,0 +1,45 @@
+{{- /*
+EmuStation Builder
+Copyright (C) 2026  Marcel Joachim Kloubert
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/ -}}
+{{- /* ready: the "Ready to play" panel of the dashboard (spec 7.3). It is
+rendered with the page only, never polled. Each line links to the page that
+fixes it. . is the readiness data. */ -}}
+{{define "ready"}}<section id="ready" class="panel mb-4" aria-labelledby="ready-title">
+  <div class="flex items-center gap-3 px-5 pt-5">
+    {{if .Ready}}<span class="h-3 w-3 flex-none rounded-full bg-ok shadow-[0_0_12px_var(--color-ok)]" aria-hidden="true"></span>
+    <h2 id="ready-title" class="font-display text-[28px] leading-none tracking-[0.02em]">Ready to play</h2>
+    {{else}}<span class="h-3 w-3 flex-none rounded-full bg-warn" aria-hidden="true"></span>
+    <h2 id="ready-title" class="font-display text-[28px] leading-none tracking-[0.02em]">Not ready yet</h2>{{end}}
+  </div>
+  <ul class="mt-4 border-t border-line">
+    {{if .Games}}{{template "ready-line" (readyLine "/games" "check" "ok" .GamesLine "Games")}}
+    {{else}}{{template "ready-line" (readyLine "/upload" "upload" "warn" "No games yet" "Upload games")}}{{end}}
+    {{if .MissingBIOS}}{{template "ready-line" (readyLine "/bios" "triangle-alert" "warn" .BIOSLine "BIOS")}}{{end}}
+    {{if .Unconfigured}}{{template "ready-line" (readyLine "/controllers" "joystick" "info" .ControllersLine "Controllers")}}{{end}}
+    {{if .Pending}}{{template "ready-line" (readyLine "/games" "circle-alert" "info" .PendingLine "Games")}}{{end}}
+    {{if .UpdateNote}}{{template "ready-line" (readyLine "/system#updates" "download" "info" (printf "Version %s is available" .UpdateNote) "System")}}{{end}}
+  </ul>
+</section>{{end}}
+
+{{- /* ready-line: one line of the ready panel, a link to the page that fixes it. */ -}}
+{{define "ready-line"}}<li class="border-t border-line first:border-t-0">
+  <a href="{{.Href}}" class="row-action flex items-center gap-3 px-5 py-3 text-sm">
+    <span class="flex-none {{if eq .Kind "ok"}}text-ok{{else if eq .Kind "warn"}}text-warn{{else}}text-muted{{end}}">{{icon .Icon}}</span>
+    <span class="min-w-0 flex-1 text-fg">{{.Text}}</span>
+    <span class="label-mono flex flex-none items-center gap-1.5">{{.Page}}{{icon "arrow-up-right"}}</span>
+  </a>
+</li>{{end}}

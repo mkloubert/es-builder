@@ -17,11 +17,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{/* The device update section of the System page. It is also the answer of the update POSTs
 and of the status polling (outerHTML swap). It polls every 2 s only while an update runs. */}}
-{{define "update_section"}}<div id="update-section" class="space-y-4"{{if .Running}} hx-get="/partials/update-status" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
-{{if .Old}}<p class="text-sm text-muted">This image cannot install updates yet. See the README.</p>
+{{define "update_section"}}<div id="update-section" class="space-y-4"{{if .Running}} hx-get="/partials/update-status" hx-trigger="every 2s [!document.hidden], page-visible from:body" hx-swap="outerHTML"{{end}}>
+{{if .Old}}<p class="text-sm text-muted">This image cannot install updates yet. {{if .SourceURL}}<a href="{{.SourceURL}}#readme" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-fg">See the README</a>.{{else}}See the README.{{end}}</p>
 {{else}}
 {{if .Installed}}<p class="text-sm text-muted">Installed version: <span class="font-mono">{{.Installed}}</span></p>{{end}}
-{{if .Status}}<div role="status" class="banner {{if eq .StatusKind "ok"}}banner-info{{else if eq .StatusKind "running"}}banner-info{{else}}banner-warn{{end}}">{{if eq .StatusKind "running"}}{{icon "loader-circle"}}{{else if eq .StatusKind "ok"}}{{icon "check"}}{{else}}{{icon "triangle-alert"}}{{end}}<span>{{.Status}}{{if .Hint}} {{.Hint}}{{end}}</span></div>{{end}}
+{{if .Status}}<div role="status" class="banner {{if eq .StatusKind "ok"}}banner-info{{else if eq .StatusKind "running"}}banner-info{{else}}banner-warn{{end}}">{{if eq .StatusKind "running"}}{{icon "loader-circle"}}{{else if eq .StatusKind "ok"}}{{icon "check"}}{{else}}{{icon "triangle-alert"}}{{end}}<span>{{.Status}}{{if .Hint}} {{.Hint}}{{end}}{{if eq .StatusKind "running"}}<br>The web UI restarts during the update. This page reconnects by itself.{{end}}</span></div>
+{{if eq .StatusKind "ok"}}<form method="post" action="/system/reboot" hx-post="/system/reboot" hx-target="#update-section" hx-swap="outerHTML" hx-confirm="The system will restart. A running game will be stopped." data-confirm-label="Restart"><button class="btn btn-primary">{{icon "rotate-ccw"}}Restart now</button></form>{{end}}{{end}}
 {{if .Problem}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>{{.Problem}}</span></div>{{end}}
 {{if .Off}}<p class="text-sm text-muted">Updates are off. This image has no update key.</p>
 {{else if .Checking}}<p class="text-sm text-muted">Checking …</p>
@@ -32,11 +33,11 @@ and of the status polling (outerHTML swap). It polls every 2 s only while an upd
   <dt class="text-dim">Version</dt><dd class="font-mono">{{.Staged.Version}}</dd>
   <dt class="text-dim">Device</dt><dd class="font-mono">{{.Staged.Target}}</dd>
   <dt class="text-dim">Signed by</dt><dd class="font-mono">{{.Staged.Signer}}</dd>
-  <dt class="text-dim">Packages</dt><dd class="break-words font-mono text-xs">{{.Staged.Packages}}</dd>
+  <dt class="text-dim">Included packages</dt><dd class="break-words font-mono text-xs">{{.Staged.Packages}}</dd>
   <dt class="text-dim">Size</dt><dd>{{.Staged.Size}}</dd>
 </dl>
 <div class="flex flex-wrap gap-3">
-  <form method="post" action="/system/update/install" hx-post="/system/update/install" hx-target="#update-section" hx-swap="outerHTML" hx-confirm="The device installs the update and restarts the web UI. This takes a few minutes."><button class="btn btn-primary">{{icon "download"}}Install update</button></form>
+  <form method="post" action="/system/update/install" hx-post="/system/update/install" hx-target="#update-section" hx-swap="outerHTML" hx-confirm="The device installs the update and restarts the web UI. This takes a few minutes." data-confirm-label="Install update"><button class="btn btn-primary">{{icon "download"}}Install update</button></form>
   <form method="post" action="/system/update/discard" hx-post="/system/update/discard" hx-target="#update-section" hx-swap="outerHTML"><button class="btn">{{icon "x"}}Discard</button></form>
 </div>
 {{else}}
@@ -44,7 +45,7 @@ and of the status polling (outerHTML swap). It polls every 2 s only while an upd
   <label class="block"><span class="label-mono">Update file (.esu)</span>
     <input type="file" name="bundle" accept=".esu" required class="mt-1 block text-sm">
   </label>
-  <button class="btn">{{icon "upload"}}Upload and check</button>
+  <button class="btn btn-primary">{{icon "upload"}}Upload and check</button>
 </form>
 <p class="text-xs text-dim">You can also copy the file to a USB stick (in the main folder) and choose it on the USB page.</p>
 {{end}}
@@ -63,7 +64,7 @@ and of the status polling (outerHTML swap). It polls every 2 s only while an upd
 {{define "usb_updates"}}{{if .Error}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>{{.Error}}</span></div>
 {{else if .Files}}<ul class="list">
   {{$dev := .Device}}{{range .Files}}
-  <li class="row flex-wrap justify-between gap-3">
+  <li class="row row-action flex-wrap justify-between gap-3">
     <div class="min-w-0"><p class="truncate font-mono text-[13px]" title="{{.Name}}">{{.Name}}</p><p class="text-xs text-dim">{{.Size}}</p></div>
     {{if .TooBig}}<span class="text-xs text-dim">The update file is too big.</span>{{else}}<form method="post" action="/usb/update" hx-post="/usb/update" hx-swap="none" hx-disabled-elt="find button">
       <input type="hidden" name="device" value="{{$dev}}"><input type="hidden" name="name" value="{{.Name}}">

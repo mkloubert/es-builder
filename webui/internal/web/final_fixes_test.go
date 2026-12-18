@@ -35,10 +35,11 @@ func TestPanelHeadOptions(t *testing.T) {
 		want panelHeadData
 		err  bool
 	}{
-		{nil, panelHeadData{Num: "01", Title: "T"}, false},
-		{[]string{"id:x", "info:a:b"}, panelHeadData{Num: "01", Title: "T", ID: "x", Info: "a:b"}, false},
-		{[]string{"badge-warn:Decide"}, panelHeadData{Num: "01", Title: "T", Badge: "Decide", BadgeKind: "warn"}, false},
-		{[]string{"badge:Plain"}, panelHeadData{Num: "01", Title: "T", Badge: "Plain"}, false},
+		{nil, panelHeadData{Title: "T"}, false},
+		{[]string{"id:x", "info:a:b"}, panelHeadData{Title: "T", ID: "x", Info: "a:b"}, false},
+		{[]string{"badge-warn:Decide"}, panelHeadData{Title: "T", Badge: "Decide", BadgeKind: "warn"}, false},
+		{[]string{"badge:Plain"}, panelHeadData{Title: "T", Badge: "Plain"}, false},
+		{[]string{"step:2"}, panelHeadData{Num: "2", Title: "T"}, false},
 		{[]string{"nope:x"}, panelHeadData{}, true},
 		{[]string{"nocolon"}, panelHeadData{}, true},
 	}
@@ -55,7 +56,7 @@ func TestPanelHeadOptions(t *testing.T) {
 }
 
 // panelHeadRe matches the start of a panel head as the partial writes it.
-var panelHeadRe = regexp.MustCompile(`class="panel-head[^"]*">(?:<span class="chip-num">\d\d</span><h2(?: id="[^"]+")? class="label-mono">)?`)
+var panelHeadRe = regexp.MustCompile(`class="panel-head[^"]*">(?:<span class="chip-num">\d+</span>)?(?:<h2(?: id="[^"]+")? class="panel-title">)?`)
 
 func TestEveryPanelHeadIsNumberedWithH2(t *testing.T) {
 	e := newEnv(t)
@@ -74,16 +75,16 @@ func TestEveryPanelHeadIsNumberedWithH2(t *testing.T) {
 		b := e.get(p).Body.String()
 		for _, m := range panelHeadRe.FindAllString(b, -1) {
 			if !strings.Contains(m, "<h2") {
-				t.Errorf("GET %s: panel head without number chip and h2: %q", p, m)
+				t.Errorf("GET %s: panel head without h2: %q", p, m)
 			}
 		}
 	}
 	if b := e.get(grouped).Body.String(); !strings.Contains(b, `<summary class="panel-head cursor-pointer"><span class="chip-num">`) {
-		t.Error("grouped review: summary panel heads are not numbered")
+		t.Error("grouped review: summary panel heads have no step chip")
 	}
 	b := e.get("/about").Body.String()
-	if n := strings.Count(b, `<span class="chip-num">`); n != 4 {
-		t.Errorf("/about: %d number chips, want 4", n)
+	if n := strings.Count(b, `<span class="chip-num">`); n != 0 {
+		t.Errorf("/about: %d number chips, want 0", n)
 	}
 }
 
@@ -91,7 +92,7 @@ func TestReviewPanelsAreNumbered(t *testing.T) {
 	e := newEnv(t)
 	id := e.stageDir(t, "snes", map[string]string{"A.sfc": "a", "B.sfc": "b"})
 	b := e.get("/upload/" + id).Body.String()
-	for _, want := range []string{`<span class="chip-num">01</span>`, `<span class="chip-num">02</span>`} {
+	for _, want := range []string{`<span class="chip-num">1</span>`, `<span class="chip-num">2</span>`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("review page lacks %q", want)
 		}
@@ -154,7 +155,7 @@ func TestSmallMarkupFixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), `class="min-w-0 max-w-full truncate font-mono text-[11px] text-dim">{{.Path}}`) {
+	if !strings.Contains(string(src), `class="min-w-0 max-w-full truncate font-mono text-[12px] text-dim">{{.Path}}`) {
 		t.Error("USB device path can overflow")
 	}
 }

@@ -44,19 +44,26 @@ type State struct {
 	ClientSSID, HotspotSSID, HotspotAddress string
 }
 
-// Change is what the form sends.
+// Change is what the form sends. ClientSet and HotspotSet tell if the
+// network name field of that section was sent at all: a section that was not
+// sent keeps the saved network. Forget ("client" or "hotspot") removes that
+// one saved network and ignores all other fields.
 type Change struct {
 	Mode                         Mode
+	ClientSet, HotspotSet        bool
 	ClientSSID, ClientPassword   string
 	HotspotSSID, HotspotPassword string
+	Forget                       string
 }
 
-// FormError is an error with a text for the user.
-type FormError struct{ Msg string }
+// FormError is an error with a text for the user. Field names the form
+// field that caused it ("" when no single field is to blame).
+type FormError struct{ Field, Msg string }
 
 func (e *FormError) Error() string { return e.Msg }
 
-func formErr(m string) error { return &FormError{Msg: m} }
+// formErr <field> <msg> : a FormError for one form field.
+func formErr(field, m string) error { return &FormError{Field: field, Msg: m} }
 
 func decodeSSID(h string) (string, error) {
 	b, err := hex.DecodeString(h)
@@ -135,19 +142,20 @@ func printable(s string) bool {
 }
 
 // checkNet checks one network that has a name in the form.
-func checkNet(curSSID, ssid, pass, who string, hotspot bool) error {
+func checkNet(curSSID, ssid, pass, who, prefix string, hotspot bool) error {
+	name, pw := prefix+"_ssid", prefix+"_password"
 	if len(ssid) > 32 {
-		return formErr("The network name can have at most 32 bytes.")
+		return formErr(name, "The network name can have at most 32 bytes.")
 	}
 	if !utf8.ValidString(ssid) || strings.IndexFunc(ssid, unicode.IsControl) >= 0 {
-		return formErr("The network name has characters that are not allowed.")
+		return formErr(name, "The network name has characters that are not allowed.")
 	}
 	if pass == "" {
 		if curSSID == "" {
-			return formErr("Enter a password for the new network.")
+			return formErr(pw, "Enter a password for the new network.")
 		}
 		if curSSID != ssid {
-			return formErr("Enter the password again when you change the network name.")
+			return formErr(pw, "Enter the password again when you change the network name.")
 		}
 		return nil
 	}
@@ -155,10 +163,10 @@ func checkNet(curSSID, ssid, pass, who string, hotspot bool) error {
 		return nil
 	}
 	if !printable(pass) {
-		return formErr("The " + who + " password can only use letters A–Z, digits and simple symbols.")
+		return formErr(pw, "The "+who+" password can only use letters A–Z, digits and simple symbols.")
 	}
 	if len(pass) < 8 || len(pass) > 63 {
-		return formErr("The " + who + " password needs 8 to 63 characters.")
+		return formErr(pw, "The "+who+" password needs 8 to 63 characters.")
 	}
 	return nil
 }
@@ -166,27 +174,27 @@ func checkNet(curSSID, ssid, pass, who string, hotspot bool) error {
 // Validate checks a change against the current state.
 func Validate(cur State, c Change) error {
 	if !cur.Device {
-		return formErr("This device has no Wi-Fi.")
+		return formErr("", "This device has no Wi-Fi.")
 	}
 	switch c.Mode {
 	case ModeClient:
 		if c.ClientSSID == "" {
-			return formErr("Enter the name of the Wi-Fi network.")
+			return formErr("client_ssid", "Enter the name of the Wi-Fi network.")
 		}
 	case ModeHotspot:
 		if c.HotspotSSID == "" {
-			return formErr("Enter a name for the hotspot.")
+			return formErr("hotspot_ssid", "Enter a name for the hotspot.")
 		}
 	default:
-		return formErr("Choose client or hotspot.")
+		return formErr("mode", "Choose client or hotspot.")
 	}
 	if c.ClientSSID != "" {
-		if err := checkNet(cur.ClientSSID, c.ClientSSID, c.ClientPassword, "Wi-Fi", false); err != nil {
+		if err := checkNet(cur.ClientSSID, c.ClientSSID, c.ClientPassword, "Wi-Fi", "client", false); err != nil {
 			return err
 		}
 	}
 	if c.HotspotSSID != "" {
-		if err := checkNet(cur.HotspotSSID, c.HotspotSSID, c.HotspotPassword, "hotspot", true); err != nil {
+		if err := checkNet(cur.HotspotSSID, c.HotspotSSID, c.HotspotPassword, "hotspot", "hotspot", true); err != nil {
 			return err
 		}
 	}
@@ -203,9 +211,46 @@ func netLines(ssid, pass string) (string, string) {
 	return hex.EncodeToString([]byte(ssid)), PSK(ssid, pass)
 }
 
+// Resolve <cur> <c> : fills in the saved values for the sections that were not
+// sent and turns a "forget" request into a full change.
+func Resolve(cur State, c Change) (Change, error) {
+	if c.Forget != "" {
+		f := Change{Mode: cur.Mode, ClientSSID: cur.ClientSSID, HotspotSSID: cur.HotspotSSID}
+		switch Mode(c.Forget) {
+		case ModeClient:
+			f.ClientSSID = ""
+		case ModeHotspot:
+			f.HotspotSSID = ""
+		default:
+			return Change{}, formErr("", "Choose the network to forget.")
+		}
+		if Mode(c.Forget) == cur.Mode {
+			return Change{}, formErr("", "You cannot forget the network that is in use. Switch to the other mode first.")
+		}
+		if f.ClientSSID == cur.ClientSSID && f.HotspotSSID == cur.HotspotSSID {
+			return Change{}, formErr("", "There is no saved network to forget.")
+		}
+		f.ClientSet, f.HotspotSet = true, true
+		return f, nil
+	}
+	if !c.ClientSet {
+		c.ClientSSID = cur.ClientSSID
+		c.ClientSet = true
+	}
+	if !c.HotspotSet {
+		c.HotspotSSID = cur.HotspotSSID
+		c.HotspotSet = true
+	}
+	return c, nil
+}
+
 // SetInput validates the change and builds the five stdin lines for
-// "priv wifi-set".
+// "priv wifi-set". A section that was not sent keeps the saved network.
 func SetInput(cur State, c Change) ([]byte, error) {
+	c, err := Resolve(cur, c)
+	if err != nil {
+		return nil, err
+	}
 	if err := Validate(cur, c); err != nil {
 		return nil, err
 	}

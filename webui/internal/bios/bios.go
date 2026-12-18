@@ -26,6 +26,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"emulationstation/webui/internal/roms"
 )
@@ -70,35 +73,112 @@ type Status struct {
 	State string
 }
 
+// Check inspects dir and returns one Status per Requirement, in order. It
+// hashes every file; a Checker keeps the sums between calls.
+func Check(dir string) []Status { return NewChecker().Check(dir) }
+
+// Checker checks the BIOS files and keeps the MD5 sum of each file as long as
+// its size and modification time stay the same (hashing is slow on a Pi).
+type Checker struct {
+	mu    sync.Mutex
+	cache map[string]sumEntry // key: path of the file
+	hash  func(io.Reader) (string, error)
+}
+
+type sumEntry struct {
+	size  int64
+	mtime time.Time
+	sum   string
+}
+
+// NewChecker returns a Checker with an empty cache.
+func NewChecker() *Checker { return &Checker{cache: map[string]sumEntry{}, hash: md5Hex} }
+
+func md5Hex(r io.Reader) (string, error) {
+	h := md5.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // Check inspects dir and returns one Status per Requirement, in order.
-func Check(dir string) []Status {
+func (c *Checker) Check(dir string) []Status {
 	out := make([]Status, 0, len(Requirements))
 	for _, r := range Requirements {
-		out = append(out, Status{r, state(dir, r)})
+		out = append(out, Status{r, c.state(dir, r)})
 	}
 	return out
 }
 
-func state(dir string, r Requirement) string {
-	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(r.File)))
-	if err != nil {
+// MissingFor returns how many required (not optional) files of the system
+// are missing in dir. A file with another checksum is there, so it does not
+// count; this check never hashes.
+func (c *Checker) MissingFor(dir, system string) int {
+	n := 0
+	for _, r := range Requirements {
+		if r.System != system || r.Optional {
+			continue
+		}
+		f, _, ok := openRegular(dir, r.File)
+		if !ok {
+			n++
+			continue
+		}
+		f.Close()
+	}
+	return n
+}
+
+func (c *Checker) state(dir string, r Requirement) string {
+	f, fi, ok := openRegular(dir, r.File)
+	if !ok {
 		return "missing"
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return "missing"
-	}
 	if r.MD5 == "" {
 		return "ok"
 	}
-	h := md5.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "missing"
+	key := f.Name()
+	c.mu.Lock()
+	e, hit := c.cache[key]
+	c.mu.Unlock()
+	if !hit || e.size != fi.Size() || !e.mtime.Equal(fi.ModTime()) {
+		sum, err := c.hash(f)
+		if err != nil {
+			return "missing"
+		}
+		e = sumEntry{size: fi.Size(), mtime: fi.ModTime(), sum: sum}
+		c.mu.Lock()
+		c.cache[key] = e
+		c.mu.Unlock()
 	}
-	if strings.EqualFold(hex.EncodeToString(h.Sum(nil)), r.MD5) {
+	if strings.EqualFold(e.sum, r.MD5) {
 		return "ok"
 	}
 	return "mismatch"
+}
+
+// openRegular opens the slash path rel below dir for reading. It never
+// follows a symlink (no folder part may be one, and the file is opened with
+// O_NOFOLLOW) and accepts only a regular file; O_NONBLOCK keeps a FIFO from
+// hanging the open. ok is false for anything else.
+func openRegular(dir, rel string) (f *os.File, fi os.FileInfo, ok bool) {
+	if roms.CheckDirs(dir, rel) != nil {
+		return nil, nil, false
+	}
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	fd, err := syscall.Open(p, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, false
+	}
+	f = os.NewFile(uintptr(fd), p)
+	fi, err = f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, false
+	}
+	return f, fi, true
 }
 
 // Save stores r as filename ("name" or "dc/name") below dir.

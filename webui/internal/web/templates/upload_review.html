@@ -17,7 +17,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "subtitle"}}Check where each file goes. Nothing is saved until you click Apply.{{end}}
 {{define "content"}}{{with .Data}}
-<form method="post" action="/upload/{{.IDs}}/commit" hx-post="/upload/{{.IDs}}/commit" hx-swap="none" hx-disabled-elt="find button[type=submit]" class="space-y-6">
+<form method="post" action="/upload/{{.IDs}}/commit" hx-post="/upload/{{.IDs}}/commit" hx-swap="none" hx-disabled-elt="find button[type=submit]" class="space-y-6"
+  x-data="{ missing: {{.NeedSystem}}, count() { this.$nextTick(() => { this.missing = [...this.$root.querySelectorAll('select[required]')].filter(s => !s.disabled && !s.value).length }) } }"
+  x-init="count()" @change="count()">
   {{if .Notice}}{{template "flash" .Notice}}{{end}}
   {{if not .Primary}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>None of the uploaded files can be assigned to a system.</span></div>{{end}}
   <p class="text-sm text-muted">{{.Summary}}</p>
@@ -25,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   {{if .Grouped}}
   {{if .Decide}}{{$n = inc $n}}
   <section id="review-decide" class="panel">
-    {{template "panel-head" (panelHead (printf "%02d" $n) (printf "Need a decision (%d)" .DecideN) "badge-warn:Decide")}}
+    {{template "panel-head" (panelHead "" (printf "Need a decision (%d)" .DecideN) (printf "step:%d" $n) "badge-warn:Decide")}}
     <ul class="list border-0">
       {{range .Decide}}{{template "review-row" .}}{{end}}
     </ul>
@@ -33,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   {{end}}
   {{if .Orphans}}{{$n = inc $n}}
   <section id="review-orphans" class="panel">
-    {{template "panel-head" (panelHead (printf "%02d" $n) (printf "Files that belong to another file (%d)" (len .Orphans)))}}
+    {{template "panel-head" (panelHead "" (printf "Files that belong to another file (%d)" (len .Orphans)) (printf "step:%d" $n))}}
     <ul class="list border-0">
       {{range .Orphans}}
       <li class="row block">
@@ -47,7 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
   {{range .Ready}}{{$n = inc $n}}
   <details id="review-ready-{{.System}}" class="panel">
-    <summary class="panel-head cursor-pointer">{{template "panel-head-inner" (panelHead (printf "%02d" $n) (printf "%s: %d ready" .FullName (len .Files)) "badge-ok:Ready")}}</summary>
+    <summary class="panel-head cursor-pointer">{{template "panel-head-inner" (panelHead "" (printf "%s: %d ready" .FullName (len .Files)) (printf "step:%d" $n) "badge-ok:Ready")}}</summary>
     <p class="border-b border-line px-4 py-2 text-xs text-dim">These files go to {{.FullName}} with the name shown. Click Edit to change one.</p>
     <ul class="list border-0">
       {{range .Files}}
@@ -64,7 +66,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
   {{if .Skipped}}{{$n = inc $n}}
   <details id="review-skipped" class="panel">
-    <summary class="panel-head cursor-pointer">{{template "panel-head-inner" (panelHead (printf "%02d" $n) (printf "Skipped: %d" (len .Skipped)))}}</summary>
+    <summary class="panel-head cursor-pointer">{{template "panel-head-inner" (panelHead "" (printf "Skipped: %d" (len .Skipped)) (printf "step:%d" $n))}}</summary>
     <ul class="list border-0">
       {{range .Skipped}}
       <li class="row block">
@@ -77,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   {{end}}
   {{else}}{{$n = inc $n}}
   <section class="panel">
-    {{template "panel-head" (panelHead (printf "%02d" $n) "Files")}}
+    {{template "panel-head" (panelHead "" "Files" (printf "step:%d" $n))}}
     <ul class="list border-0">
       {{range .Files}}
       {{if .Primary}}
@@ -95,33 +97,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
   {{$n = inc $n}}
   <section class="panel">
-    {{template "panel-head" (panelHead (printf "%02d" $n) "Options")}}
+    {{template "panel-head" (panelHead "" "Options" (printf "step:%d" $n))}}
     <div class="flex flex-col gap-3 p-4 text-sm text-fg">
-      <label class="flex items-center gap-2"><input type="checkbox" name="overwrite" value="1" class="check"> Overwrite existing</label>
+      <label class="flex items-center gap-2"><input type="checkbox" name="overwrite" value="1" class="check"> Replace all existing files</label>
       <label class="flex items-center gap-2"><input type="checkbox" name="scrape" value="1" class="check"> Scrape after applying</label>
     </div>
   </section>
 
+  {{if .NeedSystem}}<p x-show="missing > 0" aria-live="polite" class="text-sm text-warn" x-text="missing === 1 ? '1 file still needs a system.' : missing + ' files still need a system.'">{{if eq .NeedSystem 1}}1 file still needs a system.{{else}}{{.NeedSystem}} files still need a system.{{end}}</p>{{end}}
   <div class="flex flex-wrap gap-3">
-    {{if .Primary}}<button type="submit" class="btn btn-primary">{{icon "check"}}Apply</button>{{end}}
-    <button type="submit" formaction="/upload/{{.IDs}}/discard" hx-post="/upload/{{.IDs}}/discard" hx-swap="none" hx-confirm="Discard the upload? The uploaded files will be deleted." formnovalidate class="btn btn-danger">{{icon "trash-2"}}Discard</button>
+    {{if .Primary}}<button type="submit" :disabled="missing > 0" class="btn btn-primary">{{icon "check"}}Apply</button>{{end}}
+    <button type="submit" data-confirm-label="Discard" formaction="/upload/{{.IDs}}/discard" hx-post="/upload/{{.IDs}}/discard" hx-swap="none" hx-confirm="Discard the upload? The uploaded files will be deleted." formnovalidate class="btn btn-danger">{{icon "trash-2"}}Discard</button>
   </div>
 </form>
 {{end}}{{end}}
 
 {{/* review-row: one main file with its inputs. Used by the flat and the grouped view. */}}
 {{define "review-row"}}
-    <li class="row grid gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto] md:items-end">
+    <li x-data="{ skip: false }" class="row grid gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto] md:items-end">
       <div class="min-w-0">
         <p class="label-mono">File</p>
         <p class="truncate text-[13.5px] font-semibold" title="{{.Name}}">{{.Name}}</p>
         {{if .Note}}<p class="text-xs text-warn">Note: {{.Note}}</p>{{end}}
-        {{if .Conflict}}<p class="text-xs text-warn">A file with this name is already there. Tick "Overwrite existing" or skip it.</p>{{end}}
+        {{if .Conflict}}<p class="text-xs text-warn">A file with this name is already there. Replace it, or skip this file.</p>
+        <label class="mt-1 flex items-center gap-2 text-sm text-fg"><input type="checkbox" name="{{printf "overwrite|%s|%s" .UploadID .Name}}" value="1" class="check"> Replace the existing file</label>{{end}}
         {{if not .Opts}}<p class="text-xs text-warn">No system accepts this file.</p>{{end}}
         {{if .Companions}}<p class="truncate text-xs text-dim">With: {{range $i, $c := .Companions}}{{if $i}}, {{end}}{{$c}}{{end}}</p>{{end}}
       </div>
       <label class="block"><span class="label-mono">Target system</span>
-        <select name="{{printf "system|%s|%s" .UploadID .Name}}" class="select mt-1 block w-full">
+        {{- /* More than one system: the user must choose; a skipped file needs none. */}}
+        <select name="{{printf "system|%s|%s" .UploadID .Name}}"{{if gt (len .Opts) 1}} required :required="!skip"{{end}} class="select mt-1 block w-full">
+          {{if gt (len .Opts) 1}}<option value="" disabled selected>Choose a system</option>{{end}}
           {{range .Opts}}<option value="{{.Name}}">{{.FullName}}</option>{{end}}
         </select>
       </label>
@@ -129,7 +135,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <input name="{{printf "name|%s|%s" .UploadID .Name}}" value="{{.SuggestedName}}" maxlength="200" class="input mt-1 block w-full">
       </label>
       <label class="flex items-center gap-2 pb-2 text-sm text-muted">
-        <input type="checkbox" name="{{printf "skip|%s|%s" .UploadID .Name}}" value="1" class="check"> Skip
+        <input type="checkbox" name="{{printf "skip|%s|%s" .UploadID .Name}}" value="1" x-model="skip" class="check"> Skip
       </label>
     </li>
 {{end}}

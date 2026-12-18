@@ -50,21 +50,16 @@ func TestHealthzLoopbackOnlyNoAuth(t *testing.T) {
 	}
 }
 
-func TestJobPageRestartLink(t *testing.T) {
-	b, err := os.ReadFile("static/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"#restart", "waitRestart"} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("app.js lacks %q", want)
+// The git self-update is gone, so nothing sets the "#restart" job link any
+// more; the device restart uses the power end state (spec 2026-12-17-webui-ux-pass 5.2).
+func TestJobPageHasNoRestartLink(t *testing.T) {
+	for _, p := range []string{"static/app.js", "templates/job.html"} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	tp, err := os.ReadFile("templates/job.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(tp), "Restarting…") {
-		t.Error("job.html lacks the restart text")
+		if strings.Contains(string(b), "#restart") {
+			t.Errorf("%s still handles #restart", p)
+		}
 	}
 }

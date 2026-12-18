@@ -145,6 +145,7 @@ type updStaged struct {
 // updView is the data of the update section.
 type updView struct {
 	Old, Off   bool   // old image, or no signer key
+	SourceURL  string // README link on an old image ("" = none)
 	Installed  string // installed bundle version
 	Staged     *updStaged
 	Problem    string
@@ -191,6 +192,9 @@ func (s *Server) updateView(ctx context.Context, problem string, started, locked
 	installed, target, old := s.updateBase(ctx)
 	if old {
 		v.Old = true
+		if cfg := s.d.Config(); cfg != nil {
+			v.SourceURL = safeSourceURL(cfg.SourceURL)
+		}
 		return v
 	}
 	v.Installed = installed

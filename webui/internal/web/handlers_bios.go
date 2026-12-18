@@ -45,8 +45,9 @@ type biosGroup struct {
 }
 
 type biosView struct {
-	Groups []biosGroup
-	Notice string
+	Groups  []biosGroup
+	Notice  string
+	Missing int // required files that are missing (panel head "N missing")
 }
 
 func (s *Server) handleBios(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +60,7 @@ func (s *Server) handleBios(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	idx := map[string]int{}
-	for _, st := range bios.Check(s.d.Config().Paths.BIOS) {
+	for _, st := range s.bios.Check(s.d.Config().Paths.BIOS) {
 		i, ok := idx[st.System]
 		if !ok {
 			name := st.System
@@ -71,6 +72,9 @@ func (s *Server) handleBios(w http.ResponseWriter, r *http.Request) {
 			idx[st.System] = i
 		}
 		v.Groups[i].Rows = append(v.Groups[i].Rows, biosRow{File: st.File, Optional: st.Optional, State: st.State})
+		if st.State == "missing" && !st.Optional {
+			v.Missing++
+		}
 	}
 	s.page(w, r, "bios", "BIOS", v)
 }
@@ -82,6 +86,7 @@ func dreamcastFile(name string) bool { return name == "dc_boot.bin" || name == "
 // field "target" (value "dc") sent before the files selects the Dreamcast
 // subfolder; dc_boot.bin and dc_flash.bin always go there.
 func (s *Server) handleBiosUpload(w http.ResponseWriter, r *http.Request) {
+	defer s.readyStale() // games, BIOS or controllers may change
 	dir := s.d.Config().Paths.BIOS
 	r.Body = http.MaxBytesReader(w, r.Body, 16*bios.MaxSize)
 	mr, err := r.MultipartReader()

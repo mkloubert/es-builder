@@ -54,7 +54,7 @@ func TestGameRowsUseMenu(t *testing.T) {
 	for _, want := range []string{
 		`truncate`, `title="` + long + `"`, ">Start<", `aria-haspopup="menu"`, `aria-expanded`,
 		`role="menu"`, `role="menuitem"`, "Rename", "Scrape", "Delete",
-		`hx-post="/games/snes/delete"`, `hx-confirm="Queue`, `>001<`,
+		`hx-post="/games/snes/delete"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("games page lacks %q", want)
@@ -152,7 +152,7 @@ func TestDeleteFocusHooks(t *testing.T) {
 func TestUploadDropzone(t *testing.T) {
 	e := newEnv(t)
 	b := e.do("GET", "/upload", nil).Body.String()
-	for _, want := range []string{`dropzone`, "Drop ROMs or ZIP archives here", "Choose files", `x-data="uploader()"`, `btn-primary`} {
+	for _, want := range []string{`dropzone`, "Choose files or drop them here", "Choose files", `x-data="uploader()"`, `btn-primary`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("upload page lacks %q", want)
 		}

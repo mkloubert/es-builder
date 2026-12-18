@@ -51,11 +51,21 @@ func netEnv(t *testing.T, show string) (*env, *fakeRunner) {
 
 func toastOf(t *testing.T, h string) string {
 	t.Helper()
-	var m map[string]string
+	return toastFull(t, h).Msg
+}
+
+// toastFull decodes the toast object of an HX-Trigger header.
+func toastFull(t *testing.T, h string) toastMsg {
+	t.Helper()
+	var m map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(h), &m); err != nil {
 		t.Fatalf("trigger %q: %v", h, err)
 	}
-	return m["toast"]
+	var tm toastMsg
+	if err := json.Unmarshal(m["toast"], &tm); err != nil {
+		t.Fatalf("toast in %q: %v", h, err)
+	}
+	return tm
 }
 
 func TestNetworkPageShowsState(t *testing.T) {
@@ -65,8 +75,8 @@ func TestNetworkPageShowsState(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	b := w.Body.String()
-	for _, want := range []string{"Home Wifi", "Spiel-Zone", "10.42.0.1", "Join a Wi-Fi network", "Open own hotspot",
-		`name="mode" value="hotspot" checked`, `hx-confirm="The connection will drop. In hotspot mode, join the hotspot network and open https://10.42.0.1:11944. In client mode, find the new address in your router. If the settings are wrong, you can only fix them with a cable or with emulationstation.txt on the SD card."`} {
+	for _, want := range []string{"Home Wifi", "Spiel-Zone", "10.42.0.1", "Join a Wi-Fi network", "Start a hotspot on this device",
+		`name="mode" value="hotspot" checked`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -133,14 +143,16 @@ func TestNetworkPageStates(t *testing.T) {
 func TestNetworkPostValidateErrors(t *testing.T) {
 	show := showOut("client", "Home", "")
 	rows := []struct {
-		form map[string]string
-		want string
+		form  map[string]string
+		want  string
+		field string
 	}{
-		{map[string]string{"mode": "client", "client_ssid": ""}, "Enter the name of the Wi-Fi network."},
-		{map[string]string{"mode": "hotspot"}, "Enter a password for the new network."}, // host name is used
-		{map[string]string{"mode": "x"}, "Choose client or hotspot."},
-		{map[string]string{"mode": "client", "client_ssid": "Other"}, "Enter the password again when you change the network name."},
-		{map[string]string{"mode": "hotspot", "hotspot_ssid": "Box", "hotspot_password": "short"}, "The hotspot password needs 8 to 63 characters."},
+		{map[string]string{"mode": "client", "client_ssid": ""}, "Enter the name of the Wi-Fi network.", "client_ssid"},
+		{map[string]string{"mode": "hotspot"}, "Enter a password for the new network.", "hotspot_password"}, // host name is used
+		{map[string]string{"mode": "x"}, "Choose client or hotspot.", "mode"},
+		{map[string]string{"mode": "client", "client_ssid": "Other"}, "Enter the password again when you change the network name.", "client_password"},
+		{map[string]string{"mode": "hotspot", "hotspot_ssid": "Box", "hotspot_password": "short"}, "The hotspot password needs 8 to 63 characters.", "hotspot_password"},
+		{map[string]string{"mode": "client", "client_ssid": "Home", "client_password": "pass\x01word"}, "The Wi-Fi password can only use letters A–Z, digits and simple symbols.", "client_password"},
 	}
 	for _, r := range rows {
 		e, fr := netEnv(t, show)
@@ -149,8 +161,9 @@ func TestNetworkPostValidateErrors(t *testing.T) {
 			form[k] = []string{v}
 		}
 		w := e.do("POST", "/network", form)
-		if w.Code != 400 || toastOf(t, w.Header().Get("HX-Trigger")) != r.want {
-			t.Errorf("%v: code=%d toast=%q", r.form, w.Code, w.Header().Get("HX-Trigger"))
+		tm := toastFull(t, w.Header().Get("HX-Trigger"))
+		if w.Code != 400 || tm.Msg != r.want || tm.Kind != toastError || tm.Field != r.field {
+			t.Errorf("%v: code=%d toast=%+v", r.form, w.Code, tm)
 		}
 		if len(fr.stdins()) != 0 {
 			t.Errorf("%v: wifi-set was called", r.form)
@@ -166,7 +179,7 @@ func TestNetworkPostSaves(t *testing.T) {
 		t.Fatalf("code=%d %s", w.Code, w.Header().Get("HX-Trigger"))
 	}
 	want, err := network.SetInput(network.State{Device: true, Mode: network.ModeClient, ClientSSID: "Home"},
-		network.Change{Mode: network.ModeHotspot, ClientSSID: "Home", HotspotSSID: "Spiel-Zone", HotspotPassword: "secret-pass-1"})
+		network.Change{Mode: network.ModeHotspot, ClientSet: true, ClientSSID: "Home", HotspotSet: true, HotspotSSID: "Spiel-Zone", HotspotPassword: "secret-pass-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +187,7 @@ func TestNetworkPostSaves(t *testing.T) {
 		t.Fatalf("stdin=%q want %q", got, want)
 	}
 	b := w.Body.String()
-	if !strings.Contains(b, "Saved. The connection drops in a few seconds. Join the network Spiel-Zone and open https://10.42.0.1:11944.") {
+	if !strings.Contains(b, `Saved. The connection drops in a few seconds. Join the network Spiel-Zone and open <a href="https://10.42.0.1:11944" class="text-accent-fg underline underline-offset-4">https://10.42.0.1:11944</a>.`) {
 		t.Errorf("panel text: %q", b)
 	}
 	if strings.Contains(b, "<html") || strings.Contains(b, "<form") {
@@ -213,7 +226,7 @@ func TestNetworkPostPlainFormRendersFullPage(t *testing.T) {
 	w := serve(e.h, req)
 	b := w.Body.String()
 	if w.Code != 200 || w.Header().Get("Location") != "" || !strings.Contains(b, "<html") ||
-		!strings.Contains(b, "Join the network Zone and open https://10.42.0.1:11944.") || strings.Contains(b, "<form method=\"post\" action=\"/network\"") {
+		!strings.Contains(b, `Join the network Zone and open <a href="https://10.42.0.1:11944"`) || strings.Contains(b, "<form method=\"post\" action=\"/network\"") {
 		t.Fatalf("code=%d loc=%q body=%q", w.Code, w.Header().Get("Location"), b)
 	}
 	if len(fr.stdins()) != 1 {
@@ -260,5 +273,157 @@ func TestNetworkPostHotspotModeUsesHostName(t *testing.T) {
 	got := fr.stdins()
 	if w.Code != 200 || len(got) != 1 || !strings.Contains(got[0], "HOTSPOT_SSID_HEX="+hexOf("emubox")+"\n") {
 		t.Fatalf("code=%d stdin=%q", w.Code, got)
+	}
+}
+
+func TestNetworkPageModeMarkup(t *testing.T) {
+	e, _ := netEnv(t, showOut("client", "Home", "Hot"))
+	b := e.get("/network").Body.String()
+	for _, want := range []string{
+		"Join a Wi-Fi network or start a hotspot on this device.",
+		`class="radio" type="radio" name="mode" value="client"`,
+		`class="radio" type="radio" name="mode" value="hotspot"`,
+		`x-show="mode === 'client'"`,
+		`x-show="mode === 'hotspot'"`,
+		`data-confirm-label="Switch network"`,
+		// confirm texts of spec 5.4, built by Alpine with the entered name
+		`:hx-confirm="ask()"`,
+		"Switch to the hotspot “",
+		"”? The connection drops. Join “",
+		"”, then open ",
+		"Join the Wi-Fi “",
+		"”? The connection drops. Find the new address of this device in your router.",
+		"If something is wrong, you can only fix it with a cable or with emulationstation.txt on the SD card.",
+		"Leave a password empty to keep the saved one.",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"Leave a network name empty", "Open own hotspot", "open the own hotspot"} {
+		if strings.Contains(b, bad) {
+			t.Errorf("page still has %q", bad)
+		}
+	}
+	inputs := map[string][]string{
+		"client_ssid":      {`:disabled="mode !== 'client'"`, `maxlength="32"`, `autocapitalize="off"`, `autocorrect="off"`, `spellcheck="false"`},
+		"hotspot_ssid":     {`:disabled="mode !== 'hotspot'"`, `maxlength="32"`, `autocapitalize="off"`, `autocorrect="off"`, `spellcheck="false"`},
+		"client_password":  {`:disabled="mode !== 'client'"`, `autocomplete="new-password"`, `maxlength="64"`},
+		"hotspot_password": {`:disabled="mode !== 'hotspot'"`, `autocomplete="new-password"`, `minlength="8"`, `maxlength="63"`},
+	}
+	for name, wants := range inputs {
+		tag := inputTag(b, name)
+		if tag == "" {
+			t.Errorf("no input %s", name)
+			continue
+		}
+		for _, want := range wants {
+			if !strings.Contains(tag, want) {
+				t.Errorf("input %s lacks %s: %s", name, want, tag)
+			}
+		}
+	}
+}
+
+// inputTag returns the <input ...> tag with the given name, or "".
+func inputTag(b, name string) string {
+	i := strings.Index(b, `name="`+name+`"`)
+	if i < 0 {
+		return ""
+	}
+	start := strings.LastIndex(b[:i], "<input")
+	end := strings.Index(b[i:], ">")
+	if start < 0 || end < 0 {
+		return ""
+	}
+	return b[start : i+end+1]
+}
+
+func TestNetworkPageForgetButton(t *testing.T) {
+	rows := []struct {
+		name          string
+		show          string
+		client, hspot bool
+	}{
+		{"client active, hotspot saved", showOut("client", "Home", "Hot"), false, true},
+		{"hotspot active, client saved", showOut("hotspot", "Home", "Hot"), true, false},
+		{"client active, no hotspot", showOut("client", "Home", ""), false, false},
+		{"hotspot active, no client", showOut("hotspot", "", "Hot"), false, false},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			e, _ := netEnv(t, r.show)
+			b := e.get("/network").Body.String()
+			for who, want := range map[string]bool{"client": r.client, "hotspot": r.hspot} {
+				has := strings.Contains(b, `hx-vals='{"forget":"`+who+`"}'`)
+				if has != want {
+					t.Errorf("forget %s button shown=%v want %v", who, has, want)
+				}
+			}
+			if r.client || r.hspot {
+				for _, want := range []string{"Forget this network", `data-confirm-label="Forget network"`, `class="btn btn-danger"`} {
+					if !strings.Contains(b, want) {
+						t.Errorf("page lacks %q", want)
+					}
+				}
+			}
+		})
+	}
+	e, _ := netEnv(t, showOut("client", "Home", "Hot"))
+	b := e.get("/network").Body.String()
+	if !strings.Contains(b, "Forget the hotspot “Hot”? To use it again, enter its name and password.") {
+		t.Error("forget confirm text missing")
+	}
+}
+
+func TestNetworkPostAbsentSectionKeepsSaved(t *testing.T) {
+	rows := []struct {
+		name string
+		show string
+		form map[string][]string
+		want string
+	}{
+		{"client mode keeps hotspot", showOut("client", "Home", "Hot"),
+			map[string][]string{"mode": {"client"}, "client_ssid": {"Home"}, "client_password": {""}},
+			"MODE=client\nCLIENT_SSID_HEX=" + hexOf("Home") + "\nCLIENT_PSK=\nHOTSPOT_SSID_HEX=" + hexOf("Hot") + "\nHOTSPOT_PSK=\n"},
+		{"hotspot mode keeps client", showOut("client", "Home", "Hot"),
+			map[string][]string{"mode": {"hotspot"}, "hotspot_ssid": {"Hot"}},
+			"MODE=hotspot\nCLIENT_SSID_HEX=" + hexOf("Home") + "\nCLIENT_PSK=\nHOTSPOT_SSID_HEX=" + hexOf("Hot") + "\nHOTSPOT_PSK=\n"},
+		{"sent empty hotspot name removes it", showOut("client", "Home", "Hot"),
+			map[string][]string{"mode": {"client"}, "client_ssid": {"Home"}, "hotspot_ssid": {""}},
+			"MODE=client\nCLIENT_SSID_HEX=" + hexOf("Home") + "\nCLIENT_PSK=\nHOTSPOT_SSID_HEX=\nHOTSPOT_PSK=\n"},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			e, fr := netEnv(t, r.show)
+			w := e.do("POST", "/network", r.form)
+			if got := fr.stdins(); w.Code != 200 || len(got) != 1 || got[0] != r.want {
+				t.Fatalf("code=%d stdin=%q want %q", w.Code, got, r.want)
+			}
+		})
+	}
+}
+
+func TestNetworkPostForget(t *testing.T) {
+	e, fr := netEnv(t, showOut("client", "Home", "Hot"))
+	// The button sits in the form, so htmx also sends the form fields; they are ignored.
+	w := e.do("POST", "/network", map[string][]string{"forget": {"hotspot"}, "mode": {"hotspot"}, "hotspot_ssid": {"Hot"}})
+	want := "MODE=client\nCLIENT_SSID_HEX=" + hexOf("Home") + "\nCLIENT_PSK=\nHOTSPOT_SSID_HEX=\nHOTSPOT_PSK=\n"
+	if got := fr.stdins(); w.Code != 200 || len(got) != 1 || got[0] != want {
+		t.Fatalf("code=%d stdin=%q", w.Code, got)
+	}
+	tm := toastFull(t, w.Header().Get("HX-Trigger"))
+	if tm.Kind != toastOK || tm.Msg != "The network was forgotten." {
+		t.Errorf("toast %+v", tm)
+	}
+	if b := w.Body.String(); !strings.Contains(b, `<form method="post" action="/network"`) || strings.Contains(b, "<html") || strings.Contains(b, "Saved. The connection drops") {
+		t.Errorf("want the form again: %q", b)
+	}
+
+	e, fr = netEnv(t, showOut("client", "Home", "Hot"))
+	w = e.do("POST", "/network", map[string][]string{"forget": {"client"}, "mode": {"hotspot"}})
+	tm = toastFull(t, w.Header().Get("HX-Trigger"))
+	if w.Code != 400 || tm.Kind != toastError || tm.Msg != "You cannot forget the network that is in use. Switch to the other mode first." || len(fr.stdins()) != 0 {
+		t.Fatalf("code=%d toast=%+v stdins=%v", w.Code, tm, fr.stdins())
 	}
 }

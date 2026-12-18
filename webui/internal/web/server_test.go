@@ -240,7 +240,7 @@ func TestStatusPartialHasNoLayout(t *testing.T) {
 	writeRun(t, d, "state", "es\n")
 	w := serve(NewHandler(d), authed(httptest.NewRequest("GET", "/partials/status", nil)))
 	b := w.Body.String()
-	if w.Code != 200 || strings.Contains(b, "<html") || !strings.Contains(b, "Restart ES") {
+	if w.Code != 200 || strings.Contains(b, "<html") || !strings.Contains(b, "Restart EmulationStation") {
 		t.Fatalf("code=%d body=%s", w.Code, b)
 	}
 }

@@ -73,6 +73,7 @@ type gamesView struct {
 type romRow struct {
 	Rel, Display     string
 	Renamed, Deleted bool
+	Media            bool // the gamelist has a cover image (served by /media, spec 7.2)
 }
 
 type systemView struct {
@@ -86,6 +87,7 @@ type systemView struct {
 	Notice  string
 	Changes changesView
 	Scrape  bool // the system can be scraped
+	NoBIOS  bool // a required BIOS file of the system is missing (spec 6.6)
 }
 
 type kv struct{ Name, Value string }
@@ -107,6 +109,8 @@ func (s *Server) gamesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /changes/discard", s.handleDiscard)
 	mux.HandleFunc("GET /jobs/{id}", s.handleJob)
 	mux.HandleFunc("GET /jobs/{id}/events", s.handleJobEvents)
+	mux.HandleFunc("POST /jobs/{id}/cancel", s.handleJobCancel)
+	mux.HandleFunc("GET /media/{system}/{rel...}", s.handleMedia)
 }
 
 // --- listing -------------------------------------------------------------
@@ -297,7 +301,8 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.logf("list %s: %v", sys.Name, err)
 	}
-	v := systemView{System: sys, Q: strings.TrimSpace(r.URL.Query().Get("q")), Notice: notice(r), Changes: s.changesView(), Scrape: scrape.Supported(sys.Name)}
+	v := systemView{System: sys, Q: strings.TrimSpace(r.URL.Query().Get("q")), Notice: notice(r), Changes: s.changesView(), Scrape: scrape.Supported(sys.Name),
+		NoBIOS: s.bios.MissingFor(cfg.Paths.BIOS, sys.Name) > 0}
 	glPath := gamelist.PathFor(cfg.Paths, sys.Name)
 	gl, err := gamelist.Read(glPath)
 	if err != nil {
@@ -306,7 +311,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	q := strings.ToLower(v.Q)
 	for _, f := range files {
-		row := romRow{Rel: f}
+		row := romRow{Rel: f, Media: mediaField(gl, f) != ""}
 		row.Display, _ = gl.Field("./"+f, "name")
 		if row.Display == "" {
 			row.Display = names.Clean(path.Base(f))
@@ -361,8 +366,14 @@ func (s *Server) block(w http.ResponseWriter, page, name string, data any) {
 
 // fail answers an error: toast for htmx, plain text otherwise.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	s.failField(w, r, code, "", msg)
+}
+
+// failField answers an error that belongs to one form field: an error toast
+// with the field name for htmx (the page marks the field), plain text otherwise.
+func (s *Server) failField(w http.ResponseWriter, r *http.Request, code int, field, msg string) {
 	if isHTMX(r) {
-		toast(w, msg)
+		toastWith(w, toastMsg{Msg: msg, Kind: toastError, Field: field})
 		w.Header().Set("HX-Reswap", "none")
 		w.WriteHeader(code)
 		return
@@ -373,7 +384,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, msg stri
 // ok answers success: toast (+events) for htmx, a redirect otherwise.
 func (s *Server) ok(w http.ResponseWriter, r *http.Request, msg, back string, events ...string) {
 	if isHTMX(r) {
-		toastWith(w, msg, events...)
+		toastWith(w, toastMsg{Msg: msg, Kind: toastOK}, events...)
 		w.Header().Set("HX-Reswap", "none")
 		w.WriteHeader(http.StatusOK)
 		return
@@ -424,18 +435,24 @@ func (s *Server) romChecker(sys systems.System) *romCheck {
 
 // check is romParam for one value; it answers the error itself.
 func (c *romCheck) check(w http.ResponseWriter, r *http.Request, rel string) bool {
-	if !roms.SafeRel(rel) || slices.ContainsFunc(strings.Split(rel, "/"), func(p string) bool { return !listable(p) }) {
-		c.s.fail(w, r, http.StatusBadRequest, "Invalid file name.")
+	if code, msg := c.verdict(rel); code != 0 {
+		c.s.fail(w, r, code, msg)
 		return false
 	}
+	return true
+}
+
+// verdict checks rel; code 0 means ok, else code and msg are the answer.
+func (c *romCheck) verdict(rel string) (code int, msg string) {
+	if !roms.SafeRel(rel) || slices.ContainsFunc(strings.Split(rel, "/"), func(p string) bool { return !listable(p) }) {
+		return http.StatusBadRequest, "Invalid file name."
+	}
 	if roms.CheckDirs(c.dir, rel) != nil {
-		c.s.fail(w, r, http.StatusBadRequest, "Invalid file name.")
-		return false
+		return http.StatusBadRequest, "Invalid file name."
 	}
 	fi, err := os.Lstat(filepath.Join(c.dir, filepath.FromSlash(rel)))
 	if err != nil || !fi.Mode().IsRegular() {
-		c.s.fail(w, r, http.StatusNotFound, "File not found.")
-		return false
+		return http.StatusNotFound, "File not found."
 	}
 	if !c.listed {
 		c.listed = true
@@ -447,10 +464,9 @@ func (c *romCheck) check(w http.ResponseWriter, r *http.Request, rel string) boo
 		}
 	}
 	if c.err != nil || !c.files[rel] {
-		c.s.fail(w, r, http.StatusBadRequest, "This file cannot be edited.")
-		return false
+		return http.StatusBadRequest, "This file cannot be edited."
 	}
-	return true
+	return 0, ""
 }
 
 // askForce answers 409 with the "Stop running game" dialog, which
@@ -509,7 +525,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if name == "" || len(name) > maxNameLen || strings.ContainsFunc(name, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
-		s.fail(w, r, http.StatusBadRequest, "Please enter a valid name.")
+		s.failField(w, r, http.StatusBadRequest, "name", "Please enter a valid name.")
 		return
 	}
 	s.changes.Add(Change{Kind: "rename", System: sys.Name, Rel: rel, Name: name})
@@ -521,13 +537,36 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rel := r.PostFormValue("rel")
-	if !s.romParam(w, r, sys, rel) {
+	// One or more games (bulk, spec 7.2). Every value is checked before any
+	// delete is queued, so one bad value queues nothing.
+	_ = r.ParseForm()
+	rels := slices.DeleteFunc(slices.Clone(r.PostForm["rel"]), func(v string) bool { return v == "" })
+	switch {
+	case len(rels) == 0:
+		s.fail(w, r, http.StatusBadRequest, "Select at least one game.")
+		return
+	case len(rels) > maxBulk:
+		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("Select at most %d games at once.", maxBulk))
 		return
 	}
-	s.changes.Add(Change{Kind: "delete", System: sys.Name, Rel: rel})
-	s.ok(w, r, "Delete queued.", "/games/"+url.PathEscape(sys.Name), "changes-updated")
+	check := s.romChecker(sys) // lists the folder once for all files
+	for _, rel := range rels {
+		if !check.check(w, r, rel) {
+			return
+		}
+	}
+	for _, rel := range rels {
+		s.changes.Add(Change{Kind: "delete", System: sys.Name, Rel: rel})
+	}
+	msg := "Delete queued."
+	if len(rels) > 1 {
+		msg = fmt.Sprintf("%d games queued for deletion.", len(rels))
+	}
+	s.ok(w, r, msg, "/games/"+url.PathEscape(sys.Name), "changes-updated")
 }
+
+// maxBulk is the most games one bulk action takes.
+const maxBulk = 500
 
 func (s *Server) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	s.changes.Clear()
@@ -535,6 +574,7 @@ func (s *Server) handleDiscard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
+	defer s.readyStale() // games, BIOS or controllers may change
 	_ = r.ParseForm()
 	cfg := s.d.Config()
 	list := s.changes.List()
@@ -615,6 +655,11 @@ func (s *Server) submitScrape(cfg *config.Config, title string, bySystem map[str
 	}
 	sort.Strings(syss)
 	run := s.runner()
+	// the next step after the job: the games of the one system, or all games
+	next := "/games"
+	if len(syss) == 1 {
+		next = "/games/" + url.PathEscape(syss[0])
+	}
 	return s.d.Jobs.Submit("scrape", title, func(ctx context.Context, rep jobs.Reporter) error {
 		for i, sys := range syss {
 			sub := scrapeStep{rep: rep, i: i, n: len(syss)}
@@ -623,7 +668,7 @@ func (s *Server) submitScrape(cfg *config.Config, title string, bySystem map[str
 			}
 		}
 		return nil
-	})
+	}, jobs.Cancelable(), jobs.WithLink(next))
 }
 
 // scrapeStep scales the progress of one system into the whole job.
@@ -647,6 +692,10 @@ func (s *Server) handleScrape(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
+	if len(r.PostForm["rel"]) > maxBulk { // no rel at all means: all games
+		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("Select at most %d games at once.", maxBulk))
+		return
+	}
 	rels := []string{}
 	check := s.romChecker(sys) // lists the folder once for all files
 	for _, rel := range r.PostForm["rel"] {

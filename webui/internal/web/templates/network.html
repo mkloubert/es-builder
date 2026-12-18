@@ -15,52 +15,80 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
-{{define "subtitle"}}Join a Wi-Fi network or open the own hotspot.{{end}}
+{{define "subtitle"}}Join a Wi-Fi network or start a hotspot on this device.{{end}}
 {{define "network_saved"}}<section id="net-saved" class="panel" role="status" aria-labelledby="net-saved-title">
-  {{template "panel-head" (panelHead "01" "Saved" "id:net-saved-title")}}
-  <p class="p-5 text-sm">Saved. The connection drops in a few seconds. {{if eq .SavedMode "hotspot"}}Join the network {{.SavedSSID}} and open https://10.42.0.1:11944.{{else}}Find the new address of this device in your router.{{end}}</p>
+  {{template "panel-head" (panelHead "" "Saved" "id:net-saved-title")}}
+  <p class="p-5 text-sm">Saved. The connection drops in a few seconds. {{if eq .SavedMode "hotspot"}}Join the network {{.SavedSSID}} and open <a href="https://{{.HotspotAddr}}:11944" class="text-accent-fg underline underline-offset-4">https://{{.HotspotAddr}}:11944</a>.{{else}}Find the new address of this device in your router.{{end}}</p>
 </section>{{end}}
-{{define "content"}}{{with .Data}}
+{{define "network_body"}}
 {{if .Saved}}
 {{template "network_saved" .}}
 {{else if .Notice}}
 <section class="panel" aria-labelledby="net-title">
-  {{template "panel-head" (panelHead "01" "Wi-Fi" "id:net-title")}}
+  {{template "panel-head" (panelHead "" "Wi-Fi" "id:net-title")}}
   <p class="p-5 text-sm">{{.Notice}}</p>
 </section>
 {{else}}
+{{- /* Only the section of the chosen mode is shown; the inputs of the other one are
+disabled, so the browser does not send them and the server keeps that network.
+The confirm text names the result (spec 5.4); htmx reads it when the form is sent. */ -}}
 <form method="post" action="/network" hx-post="/network" hx-target="this" hx-swap="outerHTML" autocomplete="off"
-  hx-confirm="The connection will drop. In hotspot mode, join the hotspot network and open https://10.42.0.1:11944. In client mode, find the new address in your router. If the settings are wrong, you can only fix them with a cable or with emulationstation.txt on the SD card.">
+  data-mode="{{.State.Mode}}" data-client="{{.State.ClientSSID}}" data-hotspot="{{.State.HotspotSSID}}" data-hint="{{.HotspotHint}}" data-addr="{{.HotspotAddr}}"
+  x-data="{ mode: $el.dataset.mode, cname: $el.dataset.client, hname: $el.dataset.hotspot,
+    savedC: $el.dataset.client, savedH: $el.dataset.hotspot, hint: $el.dataset.hint, addr: $el.dataset.addr,
+    ask() {
+      var tail = ' If something is wrong, you can only fix it with a cable or with emulationstation.txt on the SD card.';
+      if (this.mode === 'hotspot') {
+        var n = this.hname || this.savedH || this.hint;
+        return 'Switch to the hotspot “' + n + '”? The connection drops. Join “' + n + '”, then open https://' + this.addr + ':11944.' + tail;
+      }
+      return 'Join the Wi-Fi “' + (this.cname || this.savedC) + '”? The connection drops. Find the new address of this device in your router.' + tail;
+    } }"
+  hx-confirm="{{if eq .State.Mode "hotspot"}}Switch to the hotspot “{{or .State.HotspotSSID .HotspotHint}}”? The connection drops. Join “{{or .State.HotspotSSID .HotspotHint}}”, then open https://{{.HotspotAddr}}:11944.{{else}}Join the Wi-Fi “{{.State.ClientSSID}}”? The connection drops. Find the new address of this device in your router.{{end}} If something is wrong, you can only fix it with a cable or with emulationstation.txt on the SD card."
+  :hx-confirm="ask()" data-confirm-label="Switch network">
 <div class="grid items-start gap-5 lg:grid-cols-2">
   <section class="panel" aria-labelledby="net-mode-title">
-    {{template "panel-head" (panelHead "01" "Mode" "id:net-mode-title" "info:Wi-Fi")}}
+    {{template "panel-head" (panelHead "" "Mode" "id:net-mode-title")}}
     <div class="space-y-3 p-5">
-      <label class="flex items-center gap-2"><input type="radio" name="mode" value="client"{{if eq .State.Mode "client"}} checked{{end}}> <span>Join a Wi-Fi network</span></label>
-      <label class="flex items-center gap-2"><input type="radio" name="mode" value="hotspot"{{if eq .State.Mode "hotspot"}} checked{{end}}> <span>Open own hotspot</span></label>
-      <p class="text-xs text-dim">You use this page at {{.Host}}. The hotspot address is {{if .State.HotspotAddress}}{{.State.HotspotAddress}}{{else}}10.42.0.1{{end}}.</p>
-      <p class="text-xs text-dim">Leave a network name empty to remove that network. Leave a password empty to keep the saved one. If you change a network name, enter its password again.</p>
+      <label class="flex items-center gap-2"><input class="radio" type="radio" name="mode" value="client"{{if eq .State.Mode "client"}} checked{{end}} x-model="mode"> <span>Join a Wi-Fi network</span></label>
+      <label class="flex items-center gap-2"><input class="radio" type="radio" name="mode" value="hotspot"{{if eq .State.Mode "hotspot"}} checked{{end}} x-model="mode"> <span>Start a hotspot on this device</span></label>
+      <p class="text-xs text-dim">You use this page at {{.Host}}. The hotspot address is {{.HotspotAddr}}.</p>
+      <p class="text-xs text-dim">Leave a password empty to keep the saved one. If you change a network name, enter its password again.</p>
     </div>
   </section>
-  <section class="panel" aria-labelledby="net-client-title">
-    {{template "panel-head" (panelHead "02" "Wi-Fi network" "id:net-client-title")}}
+  <section class="panel" aria-labelledby="net-client-title" x-show="mode === 'client'">
+    {{template "panel-head" (panelHead "" "Wi-Fi network" "id:net-client-title")}}
     <div class="space-y-4 p-5">
       <label class="block"><span class="label-mono">Network name</span>
-        <input name="client_ssid" value="{{.State.ClientSSID}}" maxlength="32" autocomplete="off" class="input mt-1 block w-full"></label>
+        <input name="client_ssid" value="{{.State.ClientSSID}}" maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+          :disabled="mode !== 'client'" @input="cname = $event.target.value" class="input mt-1 block w-full"></label>
       <label class="block"><span class="label-mono">Password</span>
-        <input type="password" name="client_password" autocomplete="new-password" placeholder="{{if .State.ClientSSID}}Saved – leave empty to keep it{{else}}Not set yet{{end}}" class="input mt-1 block w-full"></label>
+        <input type="password" name="client_password" autocomplete="new-password" maxlength="64" :disabled="mode !== 'client'"
+          placeholder="{{if .State.ClientSSID}}Saved – leave empty to keep it{{else}}Not set yet{{end}}" class="input mt-1 block w-full"></label>
+      {{if and .State.ClientSSID (ne .State.Mode "client")}}
+      <button type="button" class="btn btn-danger" hx-post="/network" hx-vals='{"forget":"client"}'
+        hx-confirm="Forget the Wi-Fi “{{.State.ClientSSID}}”? To use it again, enter its name and password." data-confirm-label="Forget network">Forget this network</button>
+      {{end}}
     </div>
   </section>
-  <section class="panel" aria-labelledby="net-hotspot-title">
-    {{template "panel-head" (panelHead "03" "Hotspot" "id:net-hotspot-title")}}
+  <section class="panel" aria-labelledby="net-hotspot-title" x-show="mode === 'hotspot'">
+    {{template "panel-head" (panelHead "" "Hotspot" "id:net-hotspot-title")}}
     <div class="space-y-4 p-5">
       <label class="block"><span class="label-mono">Network name</span>
-        <input name="hotspot_ssid" value="{{.State.HotspotSSID}}"{{if .HotspotHint}} placeholder="{{.HotspotHint}}"{{end}} maxlength="32" autocomplete="off" class="input mt-1 block w-full"></label>
+        <input name="hotspot_ssid" value="{{.State.HotspotSSID}}"{{if .HotspotHint}} placeholder="{{.HotspotHint}}"{{end}} maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+          :disabled="mode !== 'hotspot'" @input="hname = $event.target.value" class="input mt-1 block w-full"></label>
       <label class="block"><span class="label-mono">Password</span>
-        <input type="password" name="hotspot_password" autocomplete="new-password" placeholder="{{if .State.HotspotSSID}}Saved – leave empty to keep it{{else}}8 to 63 characters{{end}}" class="input mt-1 block w-full"></label>
+        <input type="password" name="hotspot_password" autocomplete="new-password" minlength="8" maxlength="63" :disabled="mode !== 'hotspot'"
+          placeholder="{{if .State.HotspotSSID}}Saved – leave empty to keep it{{else}}8 to 63 characters{{end}}" class="input mt-1 block w-full"></label>
+      {{if and .State.HotspotSSID (ne .State.Mode "hotspot")}}
+      <button type="button" class="btn btn-danger" hx-post="/network" hx-vals='{"forget":"hotspot"}'
+        hx-confirm="Forget the hotspot “{{.State.HotspotSSID}}”? To use it again, enter its name and password." data-confirm-label="Forget network">Forget this network</button>
+      {{end}}
     </div>
   </section>
 </div>
-<div class="mt-5"><button class="btn btn-primary">Save</button></div>
+<div class="mt-5"><button class="btn btn-primary" data-confirm-label="Switch network">Save</button></div>
 </form>
 {{end}}
-{{end}}{{end}}
+{{end}}
+{{define "content"}}{{with .Data}}{{template "network_body" .}}{{end}}{{end}}

@@ -78,6 +78,56 @@ scripts/check-old-paths.sh                       # prints files that still name 
 
 `./build.sh test` is the reference. Tests that pass only on the host are not enough.
 
+### Claude's work container (no Docker)
+
+Claude Code runs inside a Docker container (Debian 12, arm64, user `node`, no root, no `sudo`).
+So Docker, `./build.sh` and image builds do not work there. Claude may change `CLAUDE.md` and may
+install other tools it needs in this container, but only in the user's own folders
+(`~/.local`, the scratchpad), never system-wide, and with the versions and sha256 sums that
+`builder/Dockerfile` pins. Git stays read only (hard rule 1).
+
+- **Resources first:** at the start of bigger work, check what the container has:
+  `nproc`, `cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max` (the real limits; `nproc`
+  and `free` show the host), `free -h`, `df -h /workspace /tmp ~`. Use it: run independent
+  steps in parallel, set `go test -p`/`GOMAXPROCS` and the number of parallel agents or browser
+  pages to the CPU limit, and keep big temp data off `/tmp` when it is small. The resources
+  change between sessions and are not guaranteed: check them again each session and never rely
+  on numbers from an earlier run.
+
+- **Go and Tailwind:** download `go<GO_VERSION>.linux-arm64.tar.gz` and
+  `tailwindcss-linux-arm64` (`TAILWIND_VERSION`), check the sha256 from `builder/Dockerfile`,
+  unpack Go to `~/.local/opt/go`, and put `go` and `tailwindcss` into `~/.local/bin` (add it to
+  `PATH`). `~/.cache/go-build` is not writable: set `GOCACHE`, `GOPATH` and `GOMODCACHE` to
+  folders you own.
+- **bats and shellcheck:** the same Debian packages as the builder image. `builder/Dockerfile`
+  starts `FROM debian:trixie`, so take them from trixie (now `bats` 1.11.1, `shellcheck`
+  0.10.0; the CI log of `./build.sh test` shows the versions). Take `Filename:` and `SHA256:`
+  from `https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz`, check the
+  sha256, `dpkg-deb -x` to `~/.local/opt/<name>` and link `usr/bin/<name>` into `~/.local/bin`.
+  If the Dockerfile moves to another Debian release, update them. Tests that need root tools of the builder image
+  (`visudo`, `lintian`, `dpkg-deb` as root, …) can still fail here; `./build.sh test` decides.
+- **Browser:** `npx playwright install chromium` works, but Chromium lacks system libraries.
+  `apt-get download` fails (no apt lists, no root). Fetch the index of the work container's own
+  release (Debian 12: `https://deb.debian.org/debian/dists/bookworm/main/binary-arm64/Packages.xz`), find each
+  package's `Filename:`, download the `.deb` and unpack it with `dpkg-deb -x` into
+  `~/.local/chromelibs`. Needed: libnspr4 libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+  libdbus-1-3 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxi6 libgbm1 libxkbcommon0
+  libasound2 libwayland-server0 libdrm2 libxshmfence1 libcups2 libavahi-client3
+  libavahi-common3. Then run with
+  `LD_LIBRARY_PATH=~/.local/chromelibs/lib/aarch64-linux-gnu:~/.local/chromelibs/usr/lib/aarch64-linux-gnu`
+  and check with `ldd <chrome> | grep 'not found'`. The Playwright MCP tools want
+  `/opt/google/chrome/chrome` and do not work. Use the `playwright` npm package from a script
+  in the scratchpad instead (`httpCredentials`, `ignoreHTTPSErrors: true`).
+- **Web UI dev server:** never change the repo for this. Copy `webui/` to the scratchpad, point
+  `runDir` and `stateDir` in the copy of `internal/config/config.go` at scratch folders, run
+  `tailwindcss` and `go build`, and make a self-signed cert with `openssl`. Write a `web.conf`
+  with `LISTEN=127.0.0.1:11944`, `TLS_CERT`, `TLS_KEY`, `HOME_DIR=<scratch home with sample
+  roms>`, `ES_SYSTEMS_CFG=/workspace/test/fixtures/es_systems/es_systems.cfg` and an empty
+  `UPDATE_URL`. Set the login with
+  `printf 'admin\n' | esweb credentials --config web.conf --user admin --password-stdin`, then
+  `esweb serve --config web.conf` in the background. There is no D-Bus and no `priv` helper, so
+  Bluetooth and root actions show their error states.
+
 ## Architecture
 
 ```
@@ -124,7 +174,7 @@ out/, secrets/            build output and CA key (git-ignored, written on the h
 
 - One static binary (`CGO_ENABLED=0`). Templates and static files are embedded
   (`internal/web/render.go`, `//go:embed static templates`). Server-side HTML, Tailwind CSS and a
-  small `static/app.js`. There is no JS framework and no npm.
+  small `static/app.js`. No npm and no build step for JS; only the vendored htmx and Alpine.
 - `internal/web/static/app.css` is **generated and git-ignored**:
   `tailwindcss -i assets/input.css -o internal/web/static/app.css --minify`
   (see `webui/scripts/build.sh`). It must exist before `go build` or `go test`.

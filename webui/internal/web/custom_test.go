@@ -129,7 +129,7 @@ func TestSystemPageCustomUICard(t *testing.T) {
 	}{
 		{"off", nil, false, "Custom web UI is off."},
 		{"ok", map[string]string{"static/a.css": "x", "templates/partials/my.html": `{{define "my"}}x{{end}}`}, true, "2 custom files in use from "},
-		{"error", map[string]string{"templates/partials/my.html": `{{if}}`}, true, "The custom templates have an error. The built-in web UI is in use."},
+		{"error", map[string]string{"templates/partials/my.html": `{{if}}`}, true, "Custom templates have an error. The built-in web UI is in use. Details are in the web UI log (System → Logs)."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,7 +177,7 @@ func TestUIReload(t *testing.T) {
 
 	writeCustom(t, dir, map[string]string{"templates/dashboard.html": `{{define "content"}}{{.Nope`})
 	w = serve(h, reloadReq())
-	const msg = "The custom templates have an error. The built-in web UI is in use."
+	const msg = "Custom templates have an error. The built-in web UI is in use. Details are in the web UI log (System → Logs)."
 	if w.Code != 200 || !strings.Contains(w.Header().Get("HX-Trigger"), "Custom templates have an error. The built-in web UI is in use.") || !strings.Contains(w.Body.String(), msg) {
 		t.Fatalf("code=%d trigger=%q body=%s", w.Code, w.Header().Get("HX-Trigger"), w.Body.String())
 	}

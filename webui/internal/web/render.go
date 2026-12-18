@@ -43,21 +43,44 @@ var assets embed.FS
 // navItem is one entry of the sidebar and the phone menu.
 type navItem struct {
 	Key, Label, Href, Icon string
-	N                      int // number shown next to the entry (1 = "01")
+	Group                  string // nav group label; "" = not in the main list (About)
+	N                      int    // position (1 = first); kept for custom templates, not shown
 	Active                 bool
 }
 
+// navGroup is one labelled group of the main navigation (spec 6.2).
+type navGroup struct {
+	Label string
+	Items []navItem
+}
+
 var navItems = []navItem{
-	{Key: "dashboard", Label: "Dashboard", Href: "/", Icon: "layout-dashboard"},
-	{Key: "games", Label: "Games", Href: "/games", Icon: "gamepad-2"},
-	{Key: "upload", Label: "Upload", Href: "/upload", Icon: "upload"},
-	{Key: "usb", Label: "USB", Href: "/usb", Icon: "usb"},
-	{Key: "bios", Label: "BIOS", Href: "/bios", Icon: "cpu"},
-	{Key: "controllers", Label: "Controllers", Href: "/controllers", Icon: "joystick"},
-	{Key: "network", Label: "Network", Href: "/network", Icon: "wifi"},
-	{Key: "system", Label: "System", Href: "/system", Icon: "server"},
-	{Key: "settings", Label: "Settings", Href: "/settings", Icon: "settings"},
+	{Key: "dashboard", Label: "Dashboard", Href: "/", Icon: "layout-dashboard", Group: "Play"},
+	{Key: "games", Label: "Games", Href: "/games", Icon: "gamepad-2", Group: "Play"},
+	{Key: "upload", Label: "Upload", Href: "/upload", Icon: "upload", Group: "Add"},
+	{Key: "usb", Label: "USB", Href: "/usb", Icon: "usb", Group: "Add"},
+	{Key: "bios", Label: "BIOS", Href: "/bios", Icon: "cpu", Group: "Add"},
+	{Key: "controllers", Label: "Controllers", Href: "/controllers", Icon: "joystick", Group: "Device"},
+	{Key: "network", Label: "Network", Href: "/network", Icon: "wifi", Group: "Device"},
+	{Key: "system", Label: "System", Href: "/system", Icon: "server", Group: "Device"},
+	{Key: "settings", Label: "Settings", Href: "/settings", Icon: "settings", Group: "Setup"},
+	// About is linked from the legal line of every page, not from the main list.
 	{Key: "about", Label: "About & licenses", Href: "/about", Icon: "info"},
+}
+
+// groupNav <items> : the entries with a group, in order, split into their groups.
+func groupNav(items []navItem) []navGroup {
+	var gs []navGroup
+	for _, n := range items {
+		if n.Group == "" {
+			continue
+		}
+		if len(gs) == 0 || gs[len(gs)-1].Label != n.Group {
+			gs = append(gs, navGroup{Label: n.Group})
+		}
+		gs[len(gs)-1].Items = append(gs[len(gs)-1].Items, n)
+	}
+	return gs
 }
 
 // navKeyFor <page> : returns the key of the nav entry that is active on a page ("" = none).
@@ -80,14 +103,30 @@ const certWarnDays = 30
 type Page struct {
 	Title        string
 	Nav          []navItem
-	Section      string   // key of the active nav entry; "" = none
-	SectionHref  string   // link of the section in the crumb on a sub page; "" = no link
-	Crumb        []string // breadcrumb parts, for example ["02", "GAMES", "SUPER NINTENDO"]
+	NavGroups    []navGroup // Nav without About, in its groups
+	Section      string     // key of the active nav entry; "" = none
+	SectionHref  string     // link of the section in the crumb on a sub page; "" = no link
+	Crumb        []string   // breadcrumb parts, for example ["GAMES", "SUPER NINTENDO"]
 	CertWarning  bool
 	CertDaysLeft int
 	UpdateNote   string // newer version known online ("" = none)
 	SourceURL    string // validated http(s) source link for the footer; "" = none
+	RunningJobs  runningJobs
 	Data         any
+}
+
+// runningJobs is the "N jobs running" link of the layout (spec 7.1).
+type runningJobs struct {
+	Count    int    // queued and running jobs
+	NewestID string // the newest of them; the link goes to its page
+}
+
+// Label returns "1 job running" or "N jobs running".
+func (r runningJobs) Label() string {
+	if r.Count == 1 {
+		return "1 job running"
+	}
+	return fmt.Sprintf("%d jobs running", r.Count)
 }
 
 // IsLastCrumb <i> : reports whether i is the index of the last crumb part (the current page).
@@ -104,17 +143,21 @@ func safeSourceURL(u string) string {
 
 type confirmBtn struct{ Label, Action, Message, Target string }
 
-// panelHeadData is the data of the "panel-head" partial.
+// panelHeadData is the data of the "panel-head" partial. Num is the step
+// chip ("" = none).
 type panelHeadData struct {
 	Num, Title, ID, Info string
 	Badge, BadgeKind     string // BadgeKind is "", "ok", "warn" or "danger"
 }
 
 // panelHead <num> <title> [key:value ...] : builds the data for the "panel-head" partial.
-// Keys: "id" (id of the h2), "info" (mono text on the right), "badge", "badge-ok",
-// "badge-warn", "badge-danger" (a badge on the right). An unknown key is an error.
-func panelHead(num, title string, opts ...string) (panelHeadData, error) {
-	d := panelHeadData{Num: num, Title: title}
+// The number is ignored (spec 6.2: no decorative numbers); the signature stays
+// for custom templates. Keys: "id" (id of the h2), "info" (mono text on the
+// right), "step" (a number chip, for steps the user works through), "badge",
+// "badge-ok", "badge-warn", "badge-danger" (a badge on the right). An unknown
+// key is an error.
+func panelHead(_, title string, opts ...string) (panelHeadData, error) {
+	d := panelHeadData{Title: title}
 	for _, o := range opts {
 		k, v, ok := strings.Cut(o, ":")
 		if !ok {
@@ -125,6 +168,8 @@ func panelHead(num, title string, opts ...string) (panelHeadData, error) {
 			d.ID = v
 		case "info":
 			d.Info = v
+		case "step":
+			d.Num = v
 		case "badge", "badge-ok", "badge-warn", "badge-danger":
 			d.Badge, d.BadgeKind = v, strings.TrimPrefix(strings.TrimPrefix(k, "badge"), "-")
 		default:
@@ -134,7 +179,32 @@ func panelHead(num, title string, opts ...string) (panelHeadData, error) {
 	return d, nil
 }
 
+// missingInfo <n> : the panel head option for "N missing" ("" when none is missing).
+func missingInfo(n int) string {
+	if n <= 0 {
+		return "info:" // an empty info shows nothing
+	}
+	return fmt.Sprintf("info:%d missing", n)
+}
+
+// sysTab is one tab of the system page.
+type sysTab struct{ Name, Label string }
+
+// systemTabs <cpu> : the tabs of the system page in their order (spec 6.4).
+// The names are the URL hashes; CPU is there only when the device supports it.
+func systemTabs(cpu bool) []sysTab {
+	t := []sysTab{{"updates", "Updates"}, {"power", "Power"}, {"logs", "Logs"}}
+	if cpu {
+		t = append(t, sysTab{"cpu", "CPU"})
+	}
+	return append(t, sysTab{"bans", "Blocked logins"}, sysTab{"webui", "Web UI"})
+}
+
 var funcs = template.FuncMap{
+	"systemTabs":  systemTabs,
+	"missingInfo": missingInfo,
+	"readyLine":   newReadyLine,
+	"mediaURL":    mediaURL,
 	"sub": func(a, b uint64) uint64 {
 		if b > a {
 			return 0
@@ -324,12 +394,13 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, name, title string
 		n := &p.Nav[i]
 		n.N, n.Active = i+1, n.Key == p.Section
 		if n.Active {
-			p.Crumb = []string{fmt.Sprintf("%02d", n.N), strings.ToUpper(n.Label)}
+			p.Crumb = []string{strings.ToUpper(n.Label)}
 			if name != n.Key {
 				p.SectionHref = n.Href
 			}
 		}
 	}
+	p.NavGroups = groupNav(p.Nav)
 	if p.Crumb == nil || p.SectionHref != "" {
 		p.Crumb = append(p.Crumb, strings.ToUpper(title))
 	}
@@ -340,6 +411,11 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, name, title string
 		p.CertWarning, p.CertDaysLeft = true, info.CertDaysLeft
 	}
 	p.UpdateNote = s.updateNote()
+	if s.d.Jobs != nil {
+		if run := s.d.Jobs.Running(); len(run) > 0 {
+			p.RunningJobs = runningJobs{Count: len(run), NewestID: run[0].ID}
+		}
+	}
 	b, err := s.render(name, "layout", p)
 	if err != nil {
 		s.logf("render %s: %v", name, err)
@@ -367,11 +443,26 @@ func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" 
 
 // toast sets an HX-Trigger header showing msg as a toast. Non-ASCII runes are
 // escaped because header bytes are decoded as Latin-1 by browsers.
-func toast(w http.ResponseWriter, msg string) { toastWith(w, msg) }
+func toast(w http.ResponseWriter, msg string) { toastWith(w, toastMsg{Msg: msg, Kind: toastInfo}) }
 
-// toastWith is toast plus additional (payload-less) events to trigger.
-func toastWith(w http.ResponseWriter, msg string, events ...string) {
-	m := map[string]string{"toast": msg}
+// Toast kinds (spec 2026-12-17-webui-ux-pass 4.1).
+const (
+	toastOK    = "ok"
+	toastError = "error"
+	toastInfo  = "info"
+)
+
+// toastMsg is the value of the "toast" HX-Trigger event.
+type toastMsg struct {
+	Msg   string `json:"msg"`
+	Kind  string `json:"kind"`
+	Field string `json:"field,omitempty"`
+}
+
+// toastWith <w> <t> [events…] : sets HX-Trigger to the toast t plus payload-less events.
+// Non-ASCII runes are escaped, so the header stays plain ASCII.
+func toastWith(w http.ResponseWriter, t toastMsg, events ...string) {
+	m := map[string]any{"toast": t}
 	for _, e := range events {
 		m[e] = ""
 	}

@@ -16,11 +16,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "custom_ui"}}<div id="custom-ui" class="panel" aria-labelledby="ui-title">
-{{template "panel-head" (panelHead "01" "Web UI" "id:ui-title" "info:Custom templates")}}
+{{template "panel-head" (panelHead "" "Web UI" "id:ui-title" "info:Custom templates")}}
 <div class="space-y-4 p-5">
 {{if .Err}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<div class="min-w-0 flex-1">
-  <p>The custom templates have an error. The built-in web UI is in use.</p>
-  <p class="mt-2 break-words font-mono text-xs">{{.Err}}</p>
+  <p>Custom templates have an error. The built-in web UI is in use. Details are in the web UI log (System → Logs).</p>
 </div></div>
 {{else if .Dir}}<p class="text-sm text-fg">{{.Files}} custom files in use from <span class="font-mono">{{.Dir}}</span>.</p>
 {{else}}<p class="text-sm text-muted">Custom web UI is off.</p>{{end}}

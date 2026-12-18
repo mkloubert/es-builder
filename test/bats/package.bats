@@ -138,10 +138,20 @@ mode() { stat -c '%a' "$1"; }
   printf '#!/bin/sh\necho "$FAKE_UID"\n' >"$BATS_TEST_TMPDIR/bin/id"
   printf '#!/bin/sh\necho "setpriv $*"\n' >"$BATS_TEST_TMPDIR/bin/setpriv"
   printf '#!/bin/sh\necho "bats $*"\n' >"$BATS_TEST_TMPDIR/bin/bats"
+  printf '#!/bin/sh\necho "go $* in ${PWD##*/}"\n' >"$BATS_TEST_TMPDIR/bin/go"
   chmod +x "$BATS_TEST_TMPDIR/bin/"*
+  mkdir -p "$BATS_TEST_TMPDIR/repo/webui"
+  cd "$BATS_TEST_TMPDIR/repo"
+  # as root: the Go modules are downloaded first, tester gets its own Go build cache
   run env PATH="$BATS_TEST_TMPDIR/bin:/usr/bin:/bin" FAKE_UID=0 bash -c '. "'"$BATS_TEST_TMPDIR"'/fn.sh"; run_bats'
   [ "$status" -eq 0 ]
-  [ "$output" = "setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester bats test/bats" ]
+  [ "$output" = "go mod download in webui
+setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester GOCACHE=/home/tester/.cache/go-build bats test/bats" ]
+  # a failing download stops before bats
+  printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/go"
+  run env PATH="$BATS_TEST_TMPDIR/bin:/usr/bin:/bin" FAKE_UID=0 bash -c '. "'"$BATS_TEST_TMPDIR"'/fn.sh"; run_bats'
+  [ "$status" -ne 0 ]
+  [[ $output != *setpriv* ]]
   run env PATH="$BATS_TEST_TMPDIR/bin:/usr/bin:/bin" FAKE_UID=1000 bash -c '. "'"$BATS_TEST_TMPDIR"'/fn.sh"; run_bats'
   [ "$output" = "bats test/bats" ]
   grep -q '^RUN useradd -m -u 1000 -s /bin/bash tester$' "$ROOT/builder/Dockerfile"

@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="flex flex-wrap items-center gap-3">
     <form method="post" action="/bluetooth/scan" hx-post="/bluetooth/scan" hx-swap="none"><button class="btn">{{icon "bluetooth"}}Scan for devices</button></form>
     <span x-show="scanning" style="display:none" class="label-mono" aria-live="polite">Scanning …</span>
+    <p class="basis-full text-xs text-warn">This device accepts pairing requests without a PIN while it scans.</p>
   </div>
   <details class="border border-line text-sm text-muted">
     <summary class="label-mono cursor-pointer px-4 py-3 hover:text-fg">How to put the controller in pairing mode</summary>
@@ -31,7 +32,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <li><strong class="text-fg">PlayStation:</strong> Hold PS + Share (DS4) or PS + Create (DualSense) until the light bar blinks.</li>
       <li><strong class="text-fg">8BitDo:</strong> Hold Start + Y (Switch mode) or Start + X (X-Input), then press the Pair button for 3 s.</li>
     </ul>
-    <p class="mt-3 text-xs text-warn">During scanning and pairing the device accepts pairing requests without a PIN.</p>
     </div>
   </details>
   <div id="bt-list" hx-get="/partials/bluetooth" hx-trigger="bt-updated from:body" hx-swap="innerHTML" x-ref="list">{{template "bt_devices" .}}</div>
@@ -42,17 +42,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{else if .Devices}}
 <ul class="list border border-line">
   {{range .Devices}}
-  <li class="row flex-wrap gap-x-4 gap-y-2">
+  <li class="row row-action flex-wrap gap-x-4 gap-y-2">
     <div class="min-w-0 flex-1 basis-56">
       <p class="truncate text-[13.5px] font-semibold">{{if .Name}}{{.Name}}{{else}}Unknown device{{end}}</p>
-      <p class="truncate font-mono text-[11px] text-dim">{{.Address}}</p>
+      <p class="truncate font-mono text-[12px] text-dim">{{.Address}}</p>
     </div>
     {{if .Connected}}<span class="badge badge-ok">connected</span>
     {{else if .Paired}}<span class="badge">paired</span>{{end}}
     <div class="flex flex-wrap gap-2">
       {{if not .Connected}}<form method="post" action="/bluetooth/{{.Address}}/pair" hx-post="/bluetooth/{{.Address}}/pair" hx-swap="none"><button class="btn btn-sm btn-primary">{{if .Paired}}Connect{{else}}Pair{{end}}</button></form>{{end}}
       {{if .Connected}}<form method="post" action="/bluetooth/{{.Address}}/disconnect" hx-post="/bluetooth/{{.Address}}/disconnect" hx-swap="none"><button class="btn btn-sm">Disconnect</button></form>{{end}}
-      {{if .Paired}}<form method="post" action="/bluetooth/{{.Address}}/remove" hx-post="/bluetooth/{{.Address}}/remove" hx-swap="none" hx-confirm="The device will be forgotten and must be paired again."><button class="btn btn-sm btn-danger">Remove</button></form>{{end}}
+      {{if .Paired}}<form method="post" action="/bluetooth/{{.Address}}/remove" hx-post="/bluetooth/{{.Address}}/remove" hx-swap="none" hx-confirm="The device will be forgotten and must be paired again." data-confirm-label="Remove"><button class="btn btn-sm btn-danger">Remove</button></form>{{end}}
     </div>
   </li>
   {{end}}

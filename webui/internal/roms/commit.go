@@ -39,7 +39,19 @@ type Choice struct {
 // Committed describes one ROM placed into a system folder.
 type Committed struct{ System, RelPath, DisplayName string }
 
-type move struct{ src, dst string }
+// move is one file to move. main is the main file it belongs to.
+type move struct{ src, dst, main string }
+
+// Overwrite says which existing files a commit may replace.
+type Overwrite struct {
+	All   bool            // replace every existing file
+	Files map[string]bool // main file names that may replace; their companions follow
+}
+
+// allows <main> : reports whether the files of main file main may replace existing files.
+func (o Overwrite) allows(main string) bool {
+	return o.All || o.Files[main]
+}
 
 // root follows the CompanionOf chain to the primary file.
 func root(byName map[string]*StagedFile, name string) string {
@@ -56,10 +68,11 @@ func root(byName map[string]*StagedFile, name string) string {
 
 // Commit moves the chosen files and their companions into the ROM folders and
 // writes the gamelist entries. It must run while EmulationStation is stopped.
-func (s *Stager) Commit(id string, choices []Choice, overwrite bool) ([]Committed, error) {
+// ow says which existing files may be replaced.
+func (s *Stager) Commit(id string, choices []Choice, ow Overwrite) ([]Committed, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, err := s.plan(id, choices, overwrite)
+	p, err := s.plan(id, choices, ow)
 	if err != nil {
 		return nil, err
 	}
@@ -68,10 +81,10 @@ func (s *Stager) Commit(id string, choices []Choice, overwrite bool) ([]Committe
 
 // Check validates choices, gamelists and file conflicts like Commit would, but
 // changes nothing.
-func (s *Stager) Check(id string, choices []Choice, overwrite bool) error {
+func (s *Stager) Check(id string, choices []Choice, ow Overwrite) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.plan(id, choices, overwrite)
+	_, err := s.plan(id, choices, ow)
 	return err
 }
 
@@ -103,7 +116,7 @@ type commitPlan struct {
 }
 
 // plan prepares a commit without touching the file system. s.mu must be held.
-func (s *Stager) plan(id string, choices []Choice, overwrite bool) (*commitPlan, error) {
+func (s *Stager) plan(id string, choices []Choice, ow Overwrite) (*commitPlan, error) {
 	up, ok := s.uploads[id]
 	if !ok {
 		return nil, errors.New("Upload not found")
@@ -167,14 +180,14 @@ func (s *Stager) plan(id string, choices []Choice, overwrite bool) (*commitPlan,
 	}
 	for _, it := range items {
 		dir := filepath.Join(s.cfg.Paths.Roms, it.system)
-		moves = append(moves, move{filepath.Join(stageDir, it.file.Name), filepath.Join(dir, it.file.Name)})
+		moves = append(moves, move{filepath.Join(stageDir, it.file.Name), filepath.Join(dir, it.file.Name), it.file.Name})
 		for i := range up.Files {
 			c := &up.Files[i]
 			if c.Discarded || c.CompanionOf == "" || byName[c.Name] != c {
 				continue
 			}
 			if root(byName, c.Name) == it.file.Name {
-				moves = append(moves, move{filepath.Join(stageDir, c.Name), filepath.Join(dir, c.Name)})
+				moves = append(moves, move{filepath.Join(stageDir, c.Name), filepath.Join(dir, c.Name), it.file.Name})
 			}
 		}
 		committed = append(committed, Committed{it.system, "./" + it.file.Name, it.display})
@@ -182,11 +195,11 @@ func (s *Stager) plan(id string, choices []Choice, overwrite bool) (*commitPlan,
 
 	var conflicts []string
 	for _, m := range moves {
-		if _, err := os.Lstat(m.dst); err == nil {
+		if _, err := os.Lstat(m.dst); err == nil && !ow.allows(m.main) {
 			conflicts = append(conflicts, filepath.Base(m.dst))
 		}
 	}
-	if len(conflicts) > 0 && !overwrite {
+	if len(conflicts) > 0 {
 		return nil, &ConflictError{conflicts}
 	}
 	return &commitPlan{stageDir, moves, committed, lists, listPath}, nil

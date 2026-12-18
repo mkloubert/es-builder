@@ -16,25 +16,38 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "content"}}{{with .Data}}
-<div x-data="jobView($el.dataset)" data-id="{{.Job.ID}}" data-status="{{.Job.Status}}" data-progress="{{.Job.Progress}}" data-err="{{.Job.Err}}" data-log="{{.LogText}}" data-link="{{.Job.Link}}" class="space-y-5">
+{{- $end := or (eq .Job.Status "done") (eq .Job.Status "failed") (eq .Job.Status "aborted")}}
+<div x-data="jobView($el.dataset)" data-id="{{.Job.ID}}" data-status="{{.Job.Status}}" data-progress="{{.Job.Progress}}" data-log="{{.LogText}}" data-link="{{.Job.Link}}" data-steps="{{.Job.Steps}}" data-created="{{.Job.Created.Unix}}" class="space-y-5">
   <section class="panel p-5 md:p-6" aria-live="polite">
     <div class="flex items-end justify-between gap-3">
-      <p class="font-display text-[56px] leading-none tracking-[0.02em] tabular-nums" x-text="Math.round(progress * 100) + ' %'"></p>
+      {{- /* With steps: the percent. Without (apt): the time since the start while it runs. */}}
+      <p class="font-display text-[56px] leading-none tracking-[0.02em] tabular-nums" x-text="bigText"></p>
       <p class="label-mono pb-1" x-text="statusText"></p>
     </div>
+    {{- if .Job.Steps}}
     <div class="bar mt-4" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(progress * 100)">
       <div class="transition-all duration-300{{if not (or (eq .Job.Status "failed") (eq .Job.Status "aborted"))}} is-ok{{end}}" :class="{ 'is-ok': status !== 'failed' && status !== 'aborted' }" :style="`width:${progress * 100}%`"></div>
     </div>
-    <p class="banner banner-danger mt-4" x-show="err" style="display:none" x-text="err"></p>
+    {{- else}}
+    <div class="bar mt-4{{if not $end}} bar-indeterminate{{end}}" :class="{ 'bar-indeterminate': !finished }" role="progressbar" aria-valuetext="Running" :aria-valuetext="statusText">
+      <div class="{{if not (or (eq .Job.Status "failed") (eq .Job.Status "aborted"))}}is-ok{{end}}" :class="{ 'is-ok': status !== 'failed' && status !== 'aborted' }"{{if $end}} style="width:100%"{{end}} :style="finished ? 'width:100%' : ''"></div>
+    </div>
+    {{- end}}
+    <p class="banner banner-danger mt-4" x-show="status === 'failed'"{{if ne .Job.Status "failed"}} style="display:none"{{end}}>The job failed. The log below shows what happened.</p>
   </section>
   <section>
     <h2 class="label-mono mb-2">Log</h2>
     <pre x-ref="log" class="max-h-96 overflow-auto whitespace-pre-wrap border border-line bg-surface p-4 font-mono text-[12px] leading-relaxed text-muted" x-text="log.length ? log.join('\n') : 'No output yet.'"></pre>
   </section>
   <div class="flex flex-wrap gap-3">
-    <a x-show="link && link !== '#restart'" {{if or (not .Job.Link) (eq .Job.Link "#restart")}}style="display:none"{{end}} href="{{.Job.Link}}" :href="link" class="btn btn-primary">{{icon "arrow-up-right"}}Review files</a>
-    <a x-show="finished && link !== '#restart'" style="display:none" href="/games" class="btn">Go to games</a>
-    <p x-show="link === '#restart'" {{if ne .Job.Link "#restart"}}style="display:none"{{end}} class="banner banner-info">Restarting…</p>
+    {{- /* The next step after the job (spec 7.1): games, System or the review page. */}}
+    <a x-show="finished && link" {{if not (and $end .Job.Link)}}style="display:none"{{end}} href="{{.Job.Link}}" :href="link" class="btn btn-primary">{{.NextLabel}}</a>
+    {{- if .Job.Cancelable}}
+    <form x-show="!finished" {{if $end}}style="display:none"{{end}} method="post" action="/jobs/{{.Job.ID}}/cancel" hx-post="/jobs/{{.Job.ID}}/cancel" hx-swap="none"
+      hx-confirm="Stop this job? Work that is done stays done." data-confirm-label="Stop">
+      <button type="submit" class="btn btn-danger">{{icon "x"}}Stop</button>
+    </form>
+    {{- end}}
   </div>
 </div>
 {{end}}{{end}}

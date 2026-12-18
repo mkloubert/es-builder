@@ -102,6 +102,7 @@ func (s *Server) esFail(w http.ResponseWriter, r *http.Request, what string, err
 }
 
 func (s *Server) handleControllerReset(w http.ResponseWriter, r *http.Request) {
+	defer s.readyStale() // games, BIOS or controllers may change
 	_ = r.ParseForm()
 	dev, ok := s.findDevice(w, r, r.PostFormValue("guid"))
 	if !ok {
@@ -210,6 +211,7 @@ func readImportFile(w http.ResponseWriter, r *http.Request) ([]byte, int, string
 }
 
 func (s *Server) handleControllerImport(w http.ResponseWriter, r *http.Request) {
+	defer s.readyStale() // games, BIOS or controllers may change
 	raw, code, msg := readImportFile(w, r)
 	if code != 0 {
 		s.fail(w, r, code, msg)

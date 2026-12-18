@@ -83,7 +83,7 @@ func TestSSIDRoundTrip(t *testing.T) {
 
 func TestSetInputPasswords(t *testing.T) {
 	cur := State{Device: true, Mode: ModeClient, ClientSSID: "Home"}
-	in, err := SetInput(cur, Change{Mode: ModeHotspot, ClientSSID: "", HotspotSSID: "IEEE", HotspotPassword: "password"})
+	in, err := SetInput(cur, Change{Mode: ModeHotspot, ClientSet: true, ClientSSID: "", HotspotSet: true, HotspotSSID: "IEEE", HotspotPassword: "password"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +135,65 @@ func TestValidate(t *testing.T) {
 	for i, c := range ok {
 		if err := Validate(cur, c); err != nil {
 			t.Errorf("ok %d: %v", i, err)
+		}
+	}
+}
+
+// TestSetInputKeepAndForget checks that an absent section keeps the saved
+// network and that "forget" removes only the one network.
+func TestSetInputKeepAndForget(t *testing.T) {
+	both := State{Device: true, Mode: ModeClient, ClientSSID: "Home", HotspotSSID: "Hot"}
+	onHot := State{Device: true, Mode: ModeHotspot, ClientSSID: "Home", HotspotSSID: "Hot"}
+	line := func(mode, client, hot string) string {
+		return "MODE=" + mode + "\nCLIENT_SSID_HEX=" + hx(client) + "\nCLIENT_PSK=\nHOTSPOT_SSID_HEX=" + hx(hot) + "\nHOTSPOT_PSK=\n"
+	}
+	tests := []struct {
+		name string
+		cur  State
+		c    Change
+		want string
+	}{
+		{"client mode, hotspot absent keeps hotspot", both,
+			Change{Mode: ModeClient, ClientSet: true, ClientSSID: "Home"}, line("client", "Home", "Hot")},
+		{"hotspot mode, client absent keeps client", both,
+			Change{Mode: ModeHotspot, HotspotSet: true, HotspotSSID: "Hot"}, line("hotspot", "Home", "Hot")},
+		{"absent section ignores its empty name", both,
+			Change{Mode: ModeClient, ClientSet: true, ClientSSID: "Home", HotspotSSID: ""}, line("client", "Home", "Hot")},
+		{"sent empty hotspot name removes it", both,
+			Change{Mode: ModeClient, ClientSet: true, ClientSSID: "Home", HotspotSet: true}, line("client", "Home", "")},
+		{"forget hotspot", both,
+			Change{Forget: "hotspot"}, line("client", "Home", "")},
+		{"forget client", onHot,
+			Change{Forget: "client"}, line("hotspot", "", "Hot")},
+		{"forget ignores the other form fields", both,
+			Change{Mode: ModeHotspot, HotspotSet: true, HotspotSSID: "New", HotspotPassword: "password", Forget: "hotspot"}, line("client", "Home", "")},
+	}
+	for _, tt := range tests {
+		in, err := SetInput(tt.cur, tt.c)
+		if err != nil || string(in) != tt.want {
+			t.Errorf("%s: got %q %v want %q", tt.name, in, err, tt.want)
+		}
+	}
+	bad := []struct {
+		name  string
+		cur   State
+		c     Change
+		msg   string
+		field string
+	}{
+		{"forget active client", both, Change{Mode: ModeClient, Forget: "client"},
+			"You cannot forget the network that is in use. Switch to the other mode first.", ""},
+		{"forget active hotspot", onHot, Change{Forget: "hotspot"},
+			"You cannot forget the network that is in use. Switch to the other mode first.", ""},
+		{"forget unknown", both, Change{Forget: "all"}, "Choose the network to forget.", ""},
+		{"forget not saved", State{Device: true, Mode: ModeClient, ClientSSID: "Home"}, Change{Forget: "hotspot"},
+			"There is no saved network to forget.", ""},
+	}
+	for _, tt := range bad {
+		_, err := SetInput(tt.cur, tt.c)
+		var fe *FormError
+		if !errors.As(err, &fe) || fe.Msg != tt.msg || fe.Field != tt.field {
+			t.Errorf("%s: got %v", tt.name, err)
 		}
 	}
 }

@@ -99,8 +99,8 @@ editor, so the file has CRLF line ends. Set host name, Wi-Fi, time zone, keyboar
 - [ ] `sudo` asks for the password. `sudo reboot` and `sudo poweroff` work without it.
 - [ ] Five wrong SSH passwords from one computer: the next connection is refused for 1 hour
   (`sudo fail2ban-client status sshd` lists the address). The failed logins come from `sshd`
-  (OpenSSH 9.2 on bookworm). Unban in the web UI (System page).
-- [ ] Five wrong web logins: the web UI stops answering for that address. Unban in the web UI
+  (OpenSSH 9.2 on bookworm). Allow it again in the web UI (System → Blocked logins).
+- [ ] Five wrong web logins: the web UI stops answering for that address. Allow it again in the web UI
   from another address, or on the device with
   `sudo /usr/local/lib/emulationstation/priv f2b-unban <ip>`.
 - [ ] `sudo systemctl restart nftables`, then `sudo nft list table inet f2b-table`: the table and
@@ -158,7 +158,7 @@ warning.
 - [ ] System page: apt update, apt upgrade, reboot and power off work (the helper runs with
   sudo and the service has `NoNewPrivileges=no`). The journal of
   `emulationstation-web`, `ssh` and `fail2ban` is shown.
-- [ ] System page shows the ban list and the unban button works.
+- [ ] System → Blocked logins shows the list and "Allow again" works.
 - [ ] Scrape a game with ScreenScraper (needs an account in the settings).
 - [ ] Custom web UI: over SSH, copy `templates/dashboard.html` from the repo to
   `~/webui-custom/templates/` and change a text. System page, tab "Web UI", "Reload web UI".
@@ -168,6 +168,15 @@ warning.
 - [ ] Redesign on a phone: the menu button opens and closes the menu. With a keyboard, Escape
   closes the menu.
 - [ ] Redesign on a phone: the "..." menus open and close, and their entries can be tapped.
+- [ ] UX pass on a phone: the upload page says "Choose files" (no "drop"), the counter
+  "N of M files uploaded" counts up, and leaving the page during an upload asks first.
+- [ ] UX pass on a phone: tick games on a system page; the bar at the bottom shows "N selected"
+  above the pending-changes banner and stays reachable with the thumb; "Delete selected" queues
+  all without a question (the changes banner can undo it).
+- [ ] UX pass: a scraped game shows its cover image in the games list; a running scrape or USB
+  import can be stopped on its job page, and the sidebar shows "1 job running".
+- [ ] UX pass: the dashboard says "Ready to play" when games are there and no BIOS file is
+  missing; with a new, not set up pad it says "1 controller is not set up".
 - [ ] Redesign on a phone: the upload dropzone accepts a file (tap to choose, or drop on a
   tablet).
 - [ ] Redesign: the fonts render as Bebas Neue (headings), Inter (text) and Geist Mono (labels, buttons), and

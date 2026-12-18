@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"emulationstation/webui/internal/auth"
+	"emulationstation/webui/internal/bios"
 	"emulationstation/webui/internal/bluetooth"
 	"emulationstation/webui/internal/config"
 	"emulationstation/webui/internal/es"
@@ -80,12 +81,15 @@ type Server struct {
 	mu  sync.Mutex                // serializes log writes
 	now func() time.Time
 
-	changes  *Changes    // pending rename/delete changes of the ROM library
-	powering atomic.Bool // a reboot/poweroff is pending
-	scan     btScan      // the single background Bluetooth scan
-	updMu    sync.Mutex  // one staging/install step of the update bundle at a time
-	dlBusy   atomic.Bool // an update download runs
-	usbMu    sync.Mutex  // makes "is a USB import running?" and the submit (or the eject) one step
+	changes  *Changes      // pending rename/delete changes of the ROM library
+	powering atomic.Bool   // a reboot/poweroff is pending
+	scan     btScan        // the single background Bluetooth scan
+	updMu    sync.Mutex    // one staging/install step of the update bundle at a time
+	dlBusy   atomic.Bool   // an update download runs
+	usbMu    sync.Mutex    // makes "is a USB import running?" and the submit (or the eject) one step
+	bios     *bios.Checker // BIOS check with cached checksums (BIOS page, games pages, dashboard)
+	ready    readyCache    // dashboard "Ready to play" data
+	media    mediaLists    // parsed gamelists of the cover route
 
 }
 
@@ -122,7 +126,7 @@ func NewHandler(d Deps) http.Handler {
 
 // newServer is NewHandler that also returns the server (for tests).
 func newServer(d Deps) (*Server, http.Handler) {
-	s := &Server{d: d, now: time.Now, changes: &Changes{}}
+	s := &Server{d: d, now: time.Now, changes: &Changes{}, bios: bios.NewChecker()}
 	s.loadTemplates()
 	mux := http.NewServeMux()
 	s.routes(mux)

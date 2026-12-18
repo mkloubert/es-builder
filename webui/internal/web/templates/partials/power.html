@@ -1,0 +1,32 @@
+{{- /*
+EmuStation Builder
+Copyright (C) 2026  Marcel Joachim Kloubert
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/ -}}
+{{- /* power_panel: the restart and shut down buttons of the System page.
+power_done: the end state that replaces it (or the update section) after a
+restart or shut down was accepted (spec 2026-12-17-webui-ux-pass 5.2). */ -}}
+{{define "power_panel"}}<div id="power-panel" class="flex flex-wrap gap-3 p-5">
+  <form method="post" action="/system/reboot" hx-post="/system/reboot" hx-target="#power-panel" hx-swap="outerHTML" hx-confirm="The system will restart. A running game will be stopped." data-confirm-label="Restart"><button class="btn">{{icon "rotate-ccw"}}Restart</button></form>
+  <form method="post" action="/system/poweroff" hx-post="/system/poweroff" hx-target="#power-panel" hx-swap="outerHTML" hx-confirm="The system will shut down and must be switched on again by hand." data-confirm-label="Shut down"><button class="btn btn-danger btn-primary">{{icon "power"}}Shut down</button></form>
+</div>{{end}}
+
+{{define "power_done"}}{{if .Restart}}<div id="{{.ID}}" class="space-y-3 p-5" role="status" data-restart x-data x-init="waitRestart()">
+  <p class="flex items-center gap-2 text-sm text-fg">{{icon "loader-circle"}}The device is restarting. This page reloads when it is back.</p>
+  <div class="bar bar-indeterminate" aria-hidden="true"><span></span></div>
+</div>{{else}}<div id="{{.ID}}" class="space-y-2 p-5" role="status">
+  <p class="flex items-center gap-2 text-sm text-fg">{{icon "power"}}The device is shutting down. Wait 30 seconds before you unplug the power.</p>
+  <p class="text-sm text-muted">To start it again, plug the power back in.</p>
+</div>{{end}}{{end}}

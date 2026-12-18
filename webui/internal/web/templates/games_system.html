@@ -16,12 +16,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "subtitle"}}Search, start, rename, scrape or delete games.{{end}}
-{{define "actions"}}{{with .Data}}{{if .Scrape}}<form method="post" action="/games/{{.System.Name}}/scrape" hx-post="/games/{{.System.Name}}/scrape" hx-swap="none" hx-confirm="Scrape all games of this system? This can take a long time.">
+{{define "actions"}}{{with .Data}}{{if .Scrape}}<form method="post" action="/games/{{.System.Name}}/scrape" hx-post="/games/{{.System.Name}}/scrape" hx-swap="none" hx-confirm="Scrape all games of this system? This can take a long time." data-confirm-label="Scrape all">
   <button class="btn btn-sm">{{icon "image"}}Scrape all</button>
 </form>{{end}}{{end}}{{end}}
 {{define "content"}}{{with .Data}}
 {{template "changes_banner" .Changes}}
 {{if .Notice}}{{template "flash" .Notice}}<div class="mb-4"></div>{{end}}
+{{if .NoBIOS}}<div role="status" class="banner banner-warn mb-4 flex-wrap">{{icon "triangle-alert"}}<span class="flex-1">This system needs BIOS files that are missing.</span><a href="/bios" class="btn btn-sm">{{icon "cpu"}}Open BIOS</a></div>{{end}}
 {{if .GLError}}<div role="alert" class="banner banner-warn mb-4">{{icon "triangle-alert"}}<span>{{gamelistBroken .GLPath}} Names are taken from the file names. Changes can only be applied after the file is repaired.</span></div>{{end}}
 <div class="relative mb-4">
   <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-dim">{{icon "search"}}</span>
@@ -32,19 +33,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{template "games_list" .}}
 {{end}}{{end}}
 
-{{define "games_list"}}<div id="games-list" hx-get="/games/{{.System.Name}}" hx-include="#q" hx-trigger="changes-updated from:body" hx-swap="outerHTML">
+{{- /* games_list: the rows with a check box each; the bulk bar acts on the ticked rows (spec 7.2). */}}
+{{define "games_list"}}<div id="games-list" x-data="gamesBulk()" hx-get="/games/{{.System.Name}}" hx-include="#q" hx-trigger="changes-updated from:body" hx-swap="outerHTML">
 {{if .Rows}}
-  <p class="label-mono mb-2">{{.Total}} {{if eq .Total 1}}entry{{else}}entries{{end}}{{if .Capped}} – only the first 500 are shown, please use the search{{end}}</p>
+  <div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <p class="label-mono">{{.Total}} {{if eq .Total 1}}entry{{else}}entries{{end}}{{if .Capped}} – only the first 500 are shown, please use the search{{end}}</p>
+    <button type="button" class="btn btn-sm ml-auto" @click="all()">Select all shown</button>
+  </div>
   <ul class="list">
     {{range $i, $r := .Rows}}
-    <li class="row flex-wrap {{if .Deleted}}opacity-50{{end}}" x-data="rowMenu()">
-      <span class="w-[22px] flex-none font-mono text-[10px] text-dim" aria-hidden="true">{{printf "%03d" (inc $i)}}</span>
-      <div class="min-w-0 flex-1 basis-56">
+    <li class="row row-action flex-wrap {{if .Deleted}}opacity-50{{end}}" x-data="rowMenu()">
+      {{if .Deleted}}<span class="row-check" aria-hidden="true"></span>{{else}}<label class="row-check"><input type="checkbox" class="check" x-model="sel" value="{{.Rel}}" aria-label="Select {{.Display}}"></label>{{end}}
+      {{if .Media}}<img src="{{mediaURL $.System.Name .Rel}}" loading="lazy" width="48" height="64" alt="" class="cover">{{end}}
+      {{- /* With a cover, basis-40 on phones: box, cover and name fit on one line (spec 7.2). */}}
+      <div class="min-w-0 flex-1 {{if .Media}}basis-40 md:basis-56{{else}}basis-56{{end}}">
         <div x-show="!edit">
           <p class="truncate text-[13.5px] font-semibold {{if .Deleted}}line-through{{end}}" title="{{.Display}}">{{.Display}}
             {{if .Renamed}}<span class="badge badge-ok ml-2 align-[2px]">renamed</span>{{end}}
             {{if .Deleted}}<span class="badge badge-danger ml-2 align-[2px]">will be deleted</span>{{end}}</p>
-          <p class="truncate font-mono text-[11px] text-dim" title="{{.Rel}}">{{.Rel}}</p>
+          <p class="truncate font-mono text-[12px] text-dim" title="{{.Rel}}">{{.Rel}}</p>
         </div>
         {{if not .Deleted}}
         <form x-show="edit" style="display:none" method="post" action="/games/{{$.System.Name}}/rename" hx-post="/games/{{$.System.Name}}/rename" hx-swap="none" @htmx:after-request="edit = false" @keydown.escape="edit = false" class="flex gap-2">
@@ -66,8 +73,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <button type="button" role="menuitem" @click="rename()">{{icon "pencil"}}Rename</button>
             {{if $.Scrape}}<form method="post" action="/games/{{$.System.Name}}/scrape" hx-post="/games/{{$.System.Name}}/scrape" hx-swap="none"><input type="hidden" name="rel" value="{{.Rel}}">
               <button role="menuitem" @click="close()">{{icon "image"}}Scrape</button></form>{{end}}
-            <form method="post" action="/games/{{$.System.Name}}/delete" hx-post="/games/{{$.System.Name}}/delete" hx-swap="none" @htmx:after-request="if ($event.detail.successful) focusAfterDelete()" hx-confirm="Queue “{{.Display}}” for deletion? It is only deleted when you click “Apply”."><input type="hidden" name="rel" value="{{.Rel}}">
-              <button role="menuitem" class="btn-danger text-accent-fg" @click="close()">{{icon "trash-2"}}Delete …</button></form>
+            {{- /* No dialog: a queued delete can be undone with Discard; Apply asks (spec 7.2). */}}
+            <form method="post" action="/games/{{$.System.Name}}/delete" hx-post="/games/{{$.System.Name}}/delete" hx-swap="none" @htmx:after-request="if ($event.detail.successful) focusAfterDelete()"><input type="hidden" name="rel" value="{{.Rel}}">
+              <button role="menuitem" class="btn-danger text-accent-fg" @click="close()">{{icon "trash-2"}}Delete</button></form>
           </div>
         </div>
       </div>
@@ -75,6 +83,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </li>
     {{end}}
   </ul>
+  <div class="bulk-bar" x-show="sel.length" x-cloak style="display:none" role="region" aria-label="Selected games">
+    <p class="text-sm font-semibold" aria-live="polite" x-text="sel.length + ' selected'"></p>
+    <div class="ml-auto flex flex-wrap gap-2">
+      {{if .Scrape}}<form method="post" action="/games/{{.System.Name}}/scrape" hx-post="/games/{{.System.Name}}/scrape" hx-swap="none">
+        <template x-for="r in sel" :key="r"><input type="hidden" name="rel" :value="r"></template>
+        <button class="btn btn-sm">{{icon "image"}}Scrape selected</button>
+      </form>{{end}}
+      <form method="post" action="/games/{{.System.Name}}/delete" hx-post="/games/{{.System.Name}}/delete" hx-swap="none" @htmx:after-request="if ($event.detail.successful) focusAfterDelete()">
+        <template x-for="r in sel" :key="r"><input type="hidden" name="rel" :value="r"></template>
+        <button class="btn btn-sm btn-danger">{{icon "trash-2"}}Delete selected</button>
+      </form>
+      <button type="button" class="btn btn-sm" @click="sel = []">Clear</button>
+    </div>
+  </div>
 {{else}}
   <div class="empty">
     {{icon "search"}}

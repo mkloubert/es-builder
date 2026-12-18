@@ -20,21 +20,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <div class="space-y-5">
   {{if .Error}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>The controller data could not be read completely.</span></div>{{end}}
   <section class="panel" aria-labelledby="ctl-title">
-    {{template "panel-head" (panelHead "01" "Connected controllers" "id:ctl-title" (printf "info:%d" (len .Devices)))}}
+    {{template "panel-head" (panelHead "" "Connected controllers" "id:ctl-title" (printf "info:%d" (len .Devices)))}}
     {{if .Devices}}
     <ul class="list border-0">
       {{range .Devices}}
-      <li class="row flex-wrap gap-x-4 gap-y-2">
+      <li class="row row-action flex-wrap gap-x-4 gap-y-2">
         <div class="min-w-0 flex-1 basis-60">
           <p class="truncate text-[13.5px] font-semibold" title="{{.Name}}">{{.Name}}</p>
-          <p class="truncate font-mono text-[11px] text-dim" title="{{.GUID}}">{{.Bus}} · {{.GUID}}</p>
+          <p class="text-[13px] text-muted">{{.Bus}}</p>
+          <details class="mt-1">
+            <summary class="cursor-pointer text-xs text-dim hover:text-fg">Technical details</summary>
+            <p class="mt-1 break-all font-mono text-[12px] text-dim">GUID {{.GUID}}</p>
+          </details>
         </div>
         {{if .Configured}}<span class="badge badge-ok">configured</span>
         {{else}}<span class="badge badge-warn">not configured</span>{{end}}
         {{if .Configured}}
         <div class="flex flex-wrap gap-2">
           <a href="/controllers/export?guid={{.GUID}}" class="btn btn-sm">{{icon "download"}}Export</a>
-          <form method="post" action="/controllers/reset" hx-post="/controllers/reset" hx-swap="none" hx-confirm="The button mapping of this controller will be deleted. EmulationStation is paused briefly for this.">
+          <form method="post" action="/controllers/reset" hx-post="/controllers/reset" hx-swap="none" hx-confirm="The button mapping of this controller will be deleted. EmulationStation is paused briefly for this." data-confirm-label="Reset">
             <input type="hidden" name="guid" value="{{.GUID}}">
             <button class="btn btn-sm btn-danger">{{icon "rotate-ccw"}}Reset</button>
           </form>
@@ -49,17 +53,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </section>
 
   <section class="panel" aria-labelledby="ctl-import-title">
-    {{template "panel-head" (panelHead "02" "Import" "id:ctl-import-title" "info:XML")}}
+    {{template "panel-head" (panelHead "" "Import" "id:ctl-import-title")}}
     <form method="post" action="/controllers/import" hx-post="/controllers/import" hx-encoding="multipart/form-data" hx-swap="none" class="flex flex-wrap items-end gap-3 p-5">
       <label class="block min-w-0 flex-1 basis-60"><span class="label-mono">Import configuration (XML)</span>
         <input type="file" name="file" accept=".xml,application/xml,text/xml" required class="input mt-1 block w-full file:mr-3 file:border-0 file:bg-raised file:px-3 file:py-1 file:text-fg">
       </label>
-      <button class="btn">{{icon "upload"}}Import</button>
+      <button class="btn btn-primary">{{icon "upload"}}Import</button>
     </form>
   </section>
 
   <section class="panel" aria-labelledby="bt-title">
-    {{template "panel-head" (panelHead "03" "Bluetooth" "id:bt-title" "info:Pair and connect")}}
+    {{template "panel-head" (panelHead "" "Bluetooth" "id:bt-title")}}
     <div class="p-4">{{template "bt_list" .BT}}</div>
   </section>
 </div>

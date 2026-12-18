@@ -38,6 +38,9 @@ type statusView struct {
 	Info       sysinfo.Info
 	CPU        cpu.State
 	Throttle   cpu.Throttle
+	// Ready is the "Ready to play" panel; set on the dashboard page only, the
+	// polled status partial leaves it nil (spec 7.3).
+	Ready *readiness
 }
 
 func (s *Server) dashboardRoutes(mux *http.ServeMux) {
@@ -77,7 +80,10 @@ func (s *Server) status() statusView {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	s.page(w, r, "dashboard", "Dashboard", s.status())
+	v := s.status()
+	ready := s.readiness()
+	v.Ready = &ready
+	s.page(w, r, "dashboard", "Dashboard", v)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +120,7 @@ func (s *Server) action(fn func() error, okMsg string) http.HandlerFunc {
 			code, msg := actionError(err)
 			s.logf("%s %s: %v", r.Method, r.URL.Path, err)
 			if isHTMX(r) {
-				toast(w, msg)
+				toastWith(w, toastMsg{Msg: msg, Kind: toastError})
 				w.Header().Set("HX-Reswap", "none")
 				w.WriteHeader(code)
 				return
@@ -123,7 +129,7 @@ func (s *Server) action(fn func() error, okMsg string) http.HandlerFunc {
 			return
 		}
 		if isHTMX(r) {
-			toast(w, okMsg)
+			toastWith(w, toastMsg{Msg: okMsg, Kind: toastOK})
 			s.partial(w, http.StatusOK, "status", s.status())
 			return
 		}

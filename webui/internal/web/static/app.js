@@ -18,9 +18,70 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // Glue between htmx and Alpine: confirmation dialogs, toasts, busy state and focus trap.
 (function () {
-  function toast(msg) {
-    window.dispatchEvent(new CustomEvent("toast", { detail: { value: msg } }));
+  // toast <msg> [kind] : shows a toast from the client side (kind: ok, error, info).
+  function toast(msg, kind) {
+    window.dispatchEvent(new CustomEvent("toast", { detail: { value: { msg: msg, kind: kind || "info" } } }));
   }
+
+  // toastValue <detail> : the toast object of a "toast" event. htmx puts an
+  // object value of HX-Trigger directly into the event detail and a string
+  // value into detail.value. The old plain string form and unknown kinds count
+  // as "info".
+  window.toastValue = function (d) {
+    var v = d && typeof d === "object" && !("msg" in d) && "value" in d ? d.value : d;
+    var t = v && typeof v === "object" ? v : { msg: v == null ? "" : String(v) };
+    var kind = t.kind === "ok" || t.kind === "error" || t.kind === "info" ? t.kind : "info";
+    return { msg: String(t.msg == null ? "" : t.msg), kind: kind, field: typeof t.field === "string" ? t.field : "" };
+  };
+
+  // fieldError <src> <name> <msg> : shows msg under the control <name> of the
+  // form that sent the request, marks it invalid and moves focus to it.
+  window.fieldError = function (src, name, msg) {
+    if (!src || !src.closest) return;
+    var form = src.tagName === "FORM" ? src : src.closest("form");
+    if (!form) return;
+    var ctrl = null;
+    Array.prototype.some.call(form.elements, function (el) {
+      if (el.name === name && !el.disabled) { ctrl = el; return true; }
+      return false;
+    });
+    if (!ctrl) return;
+    if (!ctrl.id) ctrl.id = "f-" + Math.random().toString(36).slice(2, 10);
+    var id = ctrl.id + "-err";
+    var p = document.getElementById(id);
+    if (!p) {
+      p = document.createElement("p");
+      p.id = id;
+      p.className = "field-error";
+      var anchor = ctrl.closest("label") && ctrl.type !== "radio" && ctrl.type !== "checkbox" ? ctrl : (ctrl.closest("label") || ctrl);
+      anchor.insertAdjacentElement("afterend", p);
+    }
+    p.textContent = msg;
+    ctrl.setAttribute("aria-invalid", "true");
+    var desc = (ctrl.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    if (desc.indexOf(id) < 0) desc.push(id);
+    ctrl.setAttribute("aria-describedby", desc.join(" "));
+    ctrl.focus();
+  };
+
+  // clearFieldError <ctrl> : removes the inline error of one control.
+  function clearFieldError(ctrl) {
+    if (!ctrl || !ctrl.getAttribute || ctrl.getAttribute("aria-invalid") !== "true") return;
+    var id = ctrl.id + "-err";
+    var p = document.getElementById(id);
+    if (p) p.remove();
+    ctrl.removeAttribute("aria-invalid");
+    var desc = (ctrl.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (d) { return d && d !== id; });
+    if (desc.length) ctrl.setAttribute("aria-describedby", desc.join(" "));
+    else ctrl.removeAttribute("aria-describedby");
+  }
+  document.addEventListener("input", function (evt) { clearFieldError(evt.target); });
+  document.addEventListener("change", function (evt) { clearFieldError(evt.target); });
+  document.addEventListener("htmx:beforeRequest", function (evt) {
+    var el = evt.detail.elt;
+    var form = el && el.tagName === "FORM" ? el : null;
+    if (form) Array.prototype.forEach.call(form.elements, clearFieldError);
+  });
 
   // Buttons/forms with hx-confirm open the Alpine modal instead of confirm().
   //
@@ -57,6 +118,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     return !!(btn && btn.matches(sel));
   }
 
+  // confirmLabel <elt> : the verb for the confirm button, from data-confirm-label
+  // on the element, its form or the submit button of its form ("" = "Confirm").
+  function confirmLabel(elt) {
+    var form = elt.tagName === "FORM" ? elt : elt.closest && elt.closest("form");
+    var btn = form && form.querySelector("button[type=submit], button:not([type]), input[type=submit]");
+    var src = [elt, form, btn].filter(function (e) { return e && e.getAttribute && e.getAttribute("data-confirm-label"); })[0];
+    return src ? src.getAttribute("data-confirm-label") : "";
+  }
+
   document.addEventListener("htmx:confirm", function (evt) {
     if (!evt.detail.question) return;
     evt.preventDefault();
@@ -68,6 +138,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     window.dispatchEvent(new CustomEvent("ask-confirm", {
       detail: {
         message: d.question,
+        label: confirmLabel(elt),
         danger: isDanger(elt),
         proceed: function () {
           if (document.body.contains(elt)) {
@@ -137,16 +208,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     }
   };
 
+  // isPolling <elt> : true for an element that polls (its hx-trigger has "every").
+  // Failed polls show the offline banner, never a toast (spec 4.3).
+  function isPolling(elt) {
+    return !!(elt && elt.getAttribute && /\bevery\b/.test(elt.getAttribute("hx-trigger") || ""));
+  }
+
+  // setOffline <on> : shows or hides the "not reachable" banner.
+  function setOffline(on) {
+    var b = document.getElementById("offline-banner");
+    if (b) b.hidden = !on;
+    if (on) document.body.setAttribute("data-offline", "");
+    else document.body.removeAttribute("data-offline");
+  }
+
   // Network failures.
-  document.addEventListener("htmx:sendError", function () {
-    toast("Server not reachable.");
+  document.addEventListener("htmx:sendError", function (evt) {
+    if (isPolling(evt.detail.elt)) setOffline(true);
+    else toast("The device is not reachable. Check the connection and try again.", "error");
+  });
+
+  // Any answer from the server means the device is back.
+  document.addEventListener("htmx:afterRequest", function (evt) {
+    var xhr = evt.detail.xhr;
+    if (xhr && xhr.status > 0) setOffline(false);
   });
 
   // Error responses: actions send their own toast via HX-Trigger; otherwise fall back.
   document.addEventListener("htmx:responseError", function (evt) {
     var xhr = evt.detail.xhr;
+    if (isPolling(evt.detail.elt)) return;
     if (xhr && (xhr.getResponseHeader("HX-Trigger") || xhr.getResponseHeader("HX-Force-Dialog"))) return;
-    toast("Action failed (error " + (xhr ? xhr.status : "?") + ").");
+    toast("That did not work. Try again.", "error");
+  });
+
+  // Polling pauses while the page is hidden; when it is shown again, the
+  // polling regions refresh once at once ("page-visible from:body").
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) document.body.dispatchEvent(new CustomEvent("page-visible"));
   });
 })();
 
@@ -163,6 +262,17 @@ window.uploader = function () {
     seq: 0,
     get hasError() {
       return this.items.some(function (i) { return i.state === "error"; });
+    },
+    // countText: "3 of 12 files uploaded" while a batch runs (spec 8).
+    get countText() {
+      var n = this.items.filter(function (i) { return i.state === "done" || i.state === "error"; }).length;
+      return n + " of " + this.items.length + " files uploaded";
+    },
+    // guard asks before the page is left while an upload runs; it is set
+    // only while busy.
+    guard: function (e) {
+      e.preventDefault();
+      e.returnValue = "";
     },
     label: function (it) {
       if (it.state === "uploading" && it.pct >= 100) return "Processing …";
@@ -183,9 +293,11 @@ window.uploader = function () {
     run: async function () {
       if (this.busy) return;
       this.busy = true;
+      window.addEventListener("beforeunload", this.guard);
       for (var i = 0; i < this.items.length; i++) {
         if (this.items[i].state === "waiting") await this.send(this.items[i]);
       }
+      window.removeEventListener("beforeunload", this.guard);
       this.busy = false;
       this.finished = true;
       if (this.ids.length && !this.hasError) this.review();
@@ -210,7 +322,7 @@ window.uploader = function () {
           it.err = msg;
           resolve();
         }
-        xhr.onerror = function () { fail("Server not reachable."); };
+        xhr.onerror = function () { fail("The device is not reachable."); };
         xhr.onabort = function () { fail("Aborted."); };
         xhr.onload = function () {
           var body = {};
@@ -221,7 +333,7 @@ window.uploader = function () {
             it.state = "done";
             resolve();
           } else {
-            fail(body.error || "Upload failed (error " + xhr.status + ").");
+            fail(body.error || "Upload failed. Try again.");
           }
         };
         xhr.send(fd);
@@ -230,8 +342,8 @@ window.uploader = function () {
   };
 };
 
-// waitRestart: after a web UI update, wait until the service is down and up
-// again, then reload. /healthz is for the loopback only, so a static file is
+// waitRestart: after a restart of the device, wait until the web UI is down
+// and up again, then reload. /healthz is for the loopback only, so a static file is
 // used. After 30 s the page reloads anyway, in case the restart was missed.
 window.waitRestart = function () {
   var down = false, started = Date.now();
@@ -246,41 +358,85 @@ window.waitRestart = function () {
   })();
 };
 
-// jobView: live job progress through Server-Sent Events.
+// jobView: live job progress through Server-Sent Events. A job without steps
+// (apt) shows the time since it was queued instead of a percent.
 window.jobView = function (ds) {
-  var labels = { queued: "Queued", running: "Running …", done: "Done", failed: "Failed", aborted: "Aborted" };
+  var labels = { queued: "Queued", running: "Running …", done: "Done", failed: "Failed", aborted: "Stopped" };
   return {
     status: ds.status,
     progress: parseFloat(ds.progress) || 0,
-    err: ds.err || "",
     link: ds.link || "",
     log: ds.log ? ds.log.split("\n") : [],
+    steps: ds.steps !== "false",
+    created: parseInt(ds.created, 10) || 0,
+    now: Date.now(),
+    timer: null,
     get statusText() { return labels[this.status] || this.status; },
     get finished() { return this.status === "done" || this.status === "failed" || this.status === "aborted"; },
+    get bigText() {
+      if (this.steps) return Math.round(this.progress * 100) + " %";
+      if (this.finished || !this.created) return this.statusText;
+      var s = Math.max(0, Math.floor(this.now / 1000 - this.created));
+      return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    },
     init: function () {
       var self = this;
       if (this.finished) return;
+      if (!this.steps) {
+        this.timer = setInterval(function () { self.now = Date.now(); }, 1000);
+      }
       var es = new EventSource("/jobs/" + ds.id + "/events");
       es.onmessage = function (e) {
         var j = JSON.parse(e.data);
         self.status = j.status;
         self.progress = j.progress || 0;
-        self.err = j.err || "";
         self.link = j.link || "";
         self.log = j.log || [];
         self.$nextTick(function () {
           if (self.$refs.log) self.$refs.log.scrollTop = self.$refs.log.scrollHeight;
         });
-        if (self.finished) es.close();
-        if (self.finished && self.link === "#restart") window.waitRestart();
+        if (self.finished) self.stop(es);
       };
       es.onerror = function () {
-        if (self.finished) es.close();
-        else if (self.link === "#restart") { es.close(); window.waitRestart(); }
+        if (self.finished) self.stop(es);
       };
+    },
+    stop: function (es) {
+      es.close();
+      if (this.timer) clearInterval(this.timer);
+      this.timer = null;
     },
   };
 };
+
+// gamesBulk: the ticked rows of the games list and the bulk bar (spec 7.2).
+// While rows are ticked, body.selecting hides the changes banner on phones
+// (one bottom bar at a time).
+window.gamesBulk = function () {
+  return {
+    sel: [],
+    init: function () {
+      this.$watch("sel", function (v) { document.body.classList.toggle("selecting", v.length > 0); });
+    },
+    destroy: function () { document.body.classList.remove("selecting"); },
+    // all ticks every row that is shown, or clears the ticks when all are ticked.
+    all: function () {
+      var vals = Array.prototype.map.call(this.$root.querySelectorAll("input.check"), function (i) { return i.value; });
+      this.sel = this.sel.length === vals.length ? [] : vals;
+    },
+  };
+};
+
+// "/" puts the focus in the search field, unless the focus is in a text field.
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  var t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  var q = document.getElementById("q");
+  if (!q) return;
+  e.preventDefault();
+  q.focus();
+});
 
 // btLive: live Bluetooth device list while a scan runs (Server-Sent Events).
 window.btLive = function () {
@@ -307,6 +463,39 @@ window.btLive = function () {
         document.body.dispatchEvent(new CustomEvent("bt-updated"));
       };
     },
+  };
+};
+
+// tabs <names> : Alpine component of a tab bar (ARIA tabs pattern). The first
+// name is the default; the active tab is kept in the URL hash, so a reload or
+// a link like /system#logs opens it. Left/Right/Home/End move and activate.
+window.tabs = function (names) {
+  return {
+    tab: names[0],
+    init: function () {
+      this.fromHash();
+      var self = this;
+      window.addEventListener("hashchange", function () { self.fromHash(); });
+    },
+    fromHash: function () {
+      var h = location.hash.slice(1);
+      if (names.indexOf(h) >= 0) this.tab = h;
+    },
+    pick: function (name, focus) {
+      this.tab = name;
+      history.replaceState(null, "", "#" + name);
+      if (focus) this.$nextTick(function () { var el = document.getElementById("tab-" + name); if (el) el.focus(); });
+    },
+    key: function (e) {
+      var i = names.indexOf(this.tab), n = names.length, j = -1;
+      if (e.key === "ArrowRight") j = (i + 1) % n;
+      else if (e.key === "ArrowLeft") j = (i - 1 + n) % n;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = n - 1;
+      if (j < 0) return;
+      e.preventDefault();
+      this.pick(names[j], true);
+    }
   };
 };
 

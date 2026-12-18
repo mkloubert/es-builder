@@ -18,6 +18,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{/* Confirmation dialogs are a global Alpine modal in layout.html. Any element
 with hx-confirm="Text" opens it (see static/app.js); this partial renders a
 ready-made confirm button: {{template "confirm" (confirmBtn "Label" "/path" "Text")}}. */}}
-{{define "confirm"}}<form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-confirm="{{.Message}}"{{if .Target}} hx-target="{{.Target}}"{{end}}>
+{{define "confirm"}}<form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-confirm="{{.Message}}" data-confirm-label="{{.Label}}"{{if .Target}} hx-target="{{.Target}}"{{end}}>
   <button class="btn">{{.Label}}</button>
 </form>{{end}}

@@ -128,7 +128,7 @@ func userMessage(err error) string {
 	case errors.As(err, &ue):
 		return ue.msg
 	case errors.As(err, &ce):
-		return "File(s) already exist: " + strings.Join(ce.Files, ", ") + ". To replace them, choose “Overwrite existing”."
+		return "File(s) already exist: " + strings.Join(ce.Files, ", ") + ". To replace them, tick “Replace all existing files”, or skip these files."
 	case errors.As(err, &ge):
 		return gamelist.BrokenMessage(ge.Path)
 	case errors.Is(err, roms.ErrUnsafePath):

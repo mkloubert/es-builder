@@ -409,7 +409,7 @@ func TestSystemPageAndLogs(t *testing.T) {
 	}}
 	e.withRunner(fr)
 	body := e.get("/system").Body.String()
-	for _, want := range []string{"203.0.113.9", "Unban", "Restart", "Shut down", "Update package lists", "EmulationStation"} {
+	for _, want := range []string{"203.0.113.9", "Allow again", "Restart", "Shut down", "Update package lists", "EmulationStation"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("system page missing %q", want)
 		}
@@ -509,8 +509,8 @@ func TestPoweroffRespondsBeforeAction(t *testing.T) {
 	fr := &fakeRunner{}
 	e.withRunner(fr)
 	w := e.do("POST", "/system/poweroff", nil)
-	if w.Code != 200 || !strings.Contains(w.Header().Get("HX-Trigger"), "toast") {
-		t.Fatalf("code=%d", w.Code)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "The device is shutting down. Wait 30 seconds before you unplug the power.") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body)
 	}
 	if len(fr.called()) != 0 {
 		t.Fatal("action ran before the response")

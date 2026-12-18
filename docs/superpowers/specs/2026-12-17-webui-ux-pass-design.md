@@ -1,0 +1,479 @@
+# EmuStation Builder – Web UI UX pass – Design
+
+License: AGPL-3.0-or-later, see LICENSE
+
+As of: 2026-12-17 · Status: draft for approval
+
+This spec changes `2026-10-31-webui-redesign-design.md` ("Noir Grid") and the web UI parts of
+the main spec `2026-10-27-emulationstation-image-design.md`. Where they disagree, this spec wins.
+It also touches the job, update and network pages of `2026-12-17-update-bundle-design.md` and
+`2026-12-17-wifi-hotspot-design.md`, but it does not change their behaviour on the device side
+(no `priv` command, no root script, no config key, no port changes).
+
+Source: the Impeccable critique of 2026-12-17, saved as
+`.impeccable/critique/2026-12-17T22-23-33Z__webui-internal-web-templates.md` (score 25/40,
+40 findings F1–F40). The finding ids are used below.
+
+## 1. Intent
+
+The web UI works, but it fails people at the moments that scare them most (update, restart,
+shut down, Wi-Fi change), it hides errors, and its micro type (9–10 px) is hard to read on a
+phone. The owner wants all 40 findings fixed, the critical moments first, and the look refined,
+not replaced.
+
+## 2. Goals, non-goals, anti-goals
+
+Goals:
+
+1. Every action gives clear, visible feedback; errors stay until the user closes them and sit next
+   to the field that caused them (F1, F2, F14).
+2. Restart, shut down, update and Wi-Fi change have a calm, explicit end state (F4, F7, F9, F10).
+3. Nothing important is decided for the user by a default (F5, F6, F20, F35).
+4. Text is readable: no functional text below 11 px, body text at least 13 px, mono only for
+   labels, values and logs (F15, F39, F40).
+5. The UI works with one thumb on a 360 px phone: 44 px touch targets, no lost uploads, actions in
+   reach (F16, F23, section 8).
+6. Keyboard and screen reader users never lose focus or miss an error (F3, F8, F19).
+7. The dashboard answers "Can I play now, and if not, what is missing?" (F38, F22).
+8. Games show their scraped cover art (F21) and can be handled in bulk (F29).
+
+Non-goals:
+
+- A new visual world. Tokens, colors, fonts, the dark-only look, Bebas Neue titles and the red
+  accent stay (spec "Noir Grid" 3.1, 3.5).
+- System logos. We have none with a compatible license, and EpicNoir files must not be copied.
+- Network roll-back (test the new Wi-Fi settings and go back by itself). It needs root code and a
+  new spec. Noted as a follow-up.
+- New `priv` commands, new `web.conf` keys, new ports, changes to the boot file or the package
+  scripts.
+- A light mode, i18n.
+
+Anti-goals (a failure even if it works):
+
+- An error message disappears before the user could read it.
+- A destructive action runs because Enter was pressed in a dialog that opened with focus on the
+  destructive button.
+- A file from user data (gamelist, media folder) is served by following a symlink or from outside
+  the allowed folders.
+- A raw Go, helper or shell error text is shown in the UI.
+- A new web UI fails on an old image (old `web.conf`, old `priv`).
+
+## 3. Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Direction | Refine the Noir Grid look, do not redesign | owner, 2026-12-17: keep the TV/web UI match with EpicNoir; fix hierarchy and size |
+| Numbering | Remove the decorative numbers: nav numbers, crumb number, panel number chips, game row index, system card numbers. Keep numbers only where order is real (steps of the upload review). | F25: numbers suggest an order that does not exist; owner approved the plan on 2026-12-17 |
+| Navigation | 9 entries in 4 labelled groups; About only in the footer and at the bottom of the phone menu | F18; routes do not change |
+| Type | Buttons and panel titles in Inter, not mono | F15, F39 |
+| Feedback | One toast system with a kind (`ok`, `error`, `info`); errors also inline at the field | F1, F2 |
+| Jobs | Cancel for scrape and USB import, not for apt | stopping apt half way can break the package system |
+| Cover art | Served by a new read-only route with strict path checks | F21; the scraper already saves the images |
+
+Ruling: the Noir Grid decision "numbered sections" (owner's option A of 2026-10-31) is replaced
+by this spec — the numbers carry no meaning and cost space and attention — cost if wrong: the
+numbers can come back in CSS and templates in one task.
+
+Ruling: no new Go module and no new vendor file; the chevron of `.select` is a Lucide
+`chevron-down` path in a CSS `data:` URL (Lucide is already listed, ISC) — cost if wrong: one
+more inline SVG in the CSS.
+
+Ruling: CLAUDE.md says "There is no JS framework and no npm"; the UI vendors htmx and Alpine
+since the start (Noir Grid spec 1). The text in CLAUDE.md is changed to "no JS build step and no
+npm; only the vendored htmx and Alpine" — cost if wrong: none, it describes the state.
+
+Ruling: no system logos — no source with an allowed license, and EpicNoir art must not be copied —
+cost if wrong: the system cards stay text only.
+
+## 4. Feedback: toasts, field errors, offline state
+
+### 4.1 Toast kinds (F1, F2)
+
+- The `HX-Trigger` value of `toast` becomes an object: `{"toast":{"msg":"…","kind":"ok|error|info","field":"<name>"}}`.
+  `field` is optional. `toastWith` keeps escaping non-ASCII as today.
+- `s.fail` sends `kind: error`, `s.ok` sends `kind: ok`, `s.action` sends `ok` or `error` by
+  result, the direct calls send `info` ("Scan started (30 seconds).", "Web UI reloaded.") or
+  `ok`/`error` by meaning. A new helper `s.failField(w, r, code, field, msg)` sends `field`.
+- The client still accepts the old plain-string form (`{"toast":"…"}`) as `info`, so a custom
+  template or an old response never breaks.
+- Look: `ok` = check icon (`check`) and `ok` left bar; `error` = alert icon
+  (`circle-alert`) and `accent` left bar; `info` = info icon and `line-strong` left bar.
+- Timing: `ok` and `info` close after 6 s. `error` stays until the user closes it. At most 4
+  toasts are shown; the oldest `ok`/`info` toast goes first.
+- Screen readers: two live regions. `ok`/`info` go to `aria-live="polite"`, `error` to a
+  `role="alert"` region.
+- Phone: bottom center, full width minus 16 px (as today). Desktop: bottom right.
+
+### 4.2 Field errors (F2)
+
+- When a toast has `field`, `app.js` finds the form of the element that sent the request, then
+  the control with that `name`. It sets `aria-invalid="true"`, shows the message in a
+  `<p class="field-error">` right under the control (id `<control id>-err`, linked by
+  `aria-describedby`) and moves focus to the control. The toast is still shown.
+- The field error is removed when the control changes or the form is sent again.
+- Used by: Settings (password form: `user`, `password`, `password2`; ScreenScraper: `user`,
+  `pass`), Network (`client_ssid`, `client_password`, `hotspot_ssid`, `hotspot_password`; the
+  `network.FormError` gets a `Field`), game rename (`name`), upload review (`system|…`, `name|…`).
+- HTML constraints that match the server rules: password `minlength="4"`; hotspot password
+  `minlength="8" maxlength="63"`; Wi-Fi password `maxlength="64"`; SSID `maxlength="32"`.
+
+### 4.3 Offline state instead of error floods (F4)
+
+- A request that comes from a polling element (`hx-trigger` contains `every`) never shows a
+  toast on `htmx:sendError` or `htmx:responseError`.
+- Instead the page shows one banner at the top of the content (`.banner-info`,
+  `role="status"`): "The device is not reachable. This page reconnects by itself." It goes away
+  on the next successful request.
+- Any other failed request shows the error toast "The device is not reachable. Check the
+  connection and try again." (replaces "Server not reachable.").
+- `htmx:responseError` without a server toast shows "That did not work. Try again." (replaces
+  "Action failed (error 500)."; no status code in the UI).
+- Polling also pauses while `document.hidden` is true, and runs once when the page becomes visible
+  again.
+
+### 4.4 Focus during polling (F3)
+
+- Every button and form in the `status` partial gets a stable `id` (`st-stop-game`,
+  `st-restart-es`, `st-stop-es`, `st-start-es`). htmx keeps the focus on an element with the same
+  id after an `outerHTML` swap. A test checks that the ids exist and are unique.
+
+## 5. Critical moments
+
+### 5.1 Confirm dialog (F8)
+
+- An element with `hx-confirm` can set `data-confirm-label="<verb>"`. The confirm button shows
+  that text; without it, "Confirm".
+- Labels used: "Shut down", "Restart", "Install update", "Delete for good" (Apply with deletes),
+  "Discard", "Switch network", "Forget network", "Remove" (Bluetooth), "Reset" (controller).
+- When the dialog is a danger dialog (`.btn-danger` or `data-danger`), focus starts on
+  **Cancel**. Otherwise on the confirm button.
+- The title stays "Are you sure?".
+
+### 5.2 Restart and shut down (F9)
+
+- The Power panel forms target the panel itself (`hx-target="#power-panel"`, `outerHTML`).
+  On success the handler returns an end-state panel instead of a toast:
+  - Restart: "The device is restarting. This page reloads when it is back." with an indeterminate
+    bar; the page calls `waitRestart()` (exists in `app.js`).
+  - Shut down: "The device is shutting down. Wait 30 seconds before you unplug the power. To start
+    it again, plug the power back in." No polling.
+- Plain (non-htmx) requests keep the redirect to `/system`.
+- "Already running." (409) stays an error toast.
+- The end state takes the id of the element it replaces (`power-panel`, or `update-section` for
+  "Restart now" of 5.3; read from the `HX-Target` header), so the page never has two elements with
+  the same id.
+- Ruling: the action still runs after the answer, so a failed restart or shut down cannot change
+  the end state; the helper only fails on a broken image and the log has the error — cost if
+  wrong: the page says "shutting down" for a device that keeps running.
+
+### 5.3 Update end state (F10, F4)
+
+- The `ok` banner of the update section gets a "Restart now" button (`.btn-primary`,
+  `data-confirm-label="Restart"`), which posts to the existing reboot route and shows the end
+  state of 5.2.
+- While the update runs, failed polls show the offline banner of 4.3, not toasts. The text of the
+  running banner gets a second line: "The web UI restarts during the update. This page reconnects
+  by itself."
+
+### 5.4 Network form (F7, F34, F36)
+
+- The two mode radios use `.radio`. Labels: "Join a Wi-Fi network" and "Start a hotspot on this
+  device". The page subtitle: "Join a Wi-Fi network or start a hotspot on this device."
+- Only the panel of the chosen mode is shown (Alpine `x-show` on the radio value). Its fields
+  are sent; the fields of the other mode are `disabled` and not sent.
+- Server: a missing field (not in the form) means "keep the saved value". An empty field that is
+  sent keeps today's rules (empty password = keep; empty name of the chosen mode = error).
+  Ruling: absent = keep, so hiding a section can never delete a network — cost if wrong: one more
+  branch in `SetInput`, covered by table tests.
+- Each section gets a "Forget this network" button (`.btn-danger`, `data-confirm-label="Forget
+  network"`) that is shown only when a network is saved and its mode is not the active one. It
+  posts `forget=client|hotspot`; the server sends an empty name for that one network.
+- The help line "Leave a network name empty to remove that network." is removed.
+- The confirm text names the result (Alpine updates `hx-confirm`):
+  - hotspot: "Switch to the hotspot “<name>”? The connection drops. Join “<name>”, then open
+    https://10.42.0.1:11944. If something is wrong, you can only fix it with a cable or with
+    emulationstation.txt on the SD card."
+  - client: "Join the Wi-Fi “<name>”? The connection drops. Find the new address of this device in
+    your router. If something is wrong, you can only fix it with a cable or with
+    emulationstation.txt on the SD card."
+- In the "Saved" panel the hotspot address is a link (`<a href="https://10.42.0.1:11944">`).
+- Inputs: SSID with `autocapitalize="off" autocorrect="off" spellcheck="false"`; passwords
+  `autocomplete="new-password"`.
+
+### 5.5 Upload review (F5, F6, F20)
+
+- `.select` gets a visible chevron (Ruling in 3).
+- A file with more than one candidate system gets a first option `<option value="" disabled
+  selected>Choose a system</option>` and `required`. With one candidate it stays preselected.
+- Above the Apply button: "N files still need a system." (live, Alpine counts the empty selects).
+  Apply is disabled while N > 0. The server check ("Choose a system for every file.") stays.
+- A conflict row gets its own checkbox "Replace the existing file" (`overwrite|<id>|<name>`).
+  The global checkbox is renamed "Replace all existing files". The conflict text becomes: "A file
+  with this name is already there. Replace it, or skip this file."
+- `roms.Stager.Commit` gets the set of files that may overwrite (per main file; companions follow
+  their main file).
+
+## 6. Clarity, structure and type
+
+### 6.1 Type scale (F15, F39, F40)
+
+| Element | Font | Size / weight | Case |
+|---|---|---|---|
+| Page title | Bebas Neue | 40 px phone, 56 px desktop (as today) | upper |
+| Panel title (`.panel-head h2`) | Inter | 14 px / 600, `fg` | sentence |
+| Panel info (right side of the head) | Geist Mono | 11 px, `dim` | upper |
+| Button (`.btn`) | Inter | 13 px / 500, no letter spacing | sentence |
+| Small button (`.btn-sm`) | Inter | 12.5 px / 500 | sentence |
+| Tabs | Inter | 13 px / 500 | sentence |
+| Field label (`.label-mono`) | Geist Mono | 11 px / 500, tracking 0.08em | upper |
+| Badge | Geist Mono | 11 px / 600 | upper |
+| Breadcrumb, legal line | Geist Mono | 11 px | upper |
+| Body text, rows | Inter | 13–14 px (never below 13 px) | sentence |
+| File names, values, log | Geist Mono | 12–13 px | as is |
+
+- No functional text below 11 px anywhere (CSS test, section 10).
+- Bebas Neue is preloaded like Inter and Geist Mono (F33).
+- Button labels in templates are written in sentence case already; the CSS no longer forces
+  upper case.
+
+### 6.2 Navigation and numbers (F18, F25, F26)
+
+- Nav groups (labels in `.label-mono`, `dim`):
+  - **Play**: Dashboard, Games
+  - **Add**: Upload, USB, BIOS
+  - **Device**: Controllers, Network, System
+  - **Setup**: Settings
+- About & licenses: in the legal line at the bottom of the sidebar, at the bottom of the phone
+  menu and in the legal line of every page (as today). Not in the main list.
+- No numbers in the nav, crumbs (`GAMES / SUPER NINTENDO`), panel heads, game rows or system cards.
+  `panelHead` keeps its signature for custom templates but ignores the number; a number chip is
+  rendered only when the option `step:` is given (upload review).
+- Panel info labels that only repeat the title are removed (for example "info:XML",
+  "info:Wi-Fi", "info:Web UI", "info:Scraping", the hostname twice on the dashboard). Info labels
+  that carry state stay or are added ("3 missing" on BIOS).
+
+### 6.3 Consistency (F17, F27, F32)
+
+- One primary button per form: every "Save", "Upload", "Import" is `.btn-primary`.
+- All radios and checkboxes use `.radio` / `.check`.
+- The pending changes banner is `banner-warn` when it holds only renames and `banner-danger`
+  when it holds at least one delete.
+- `.row` has no hover. `.row-action` (rows with buttons or links: games, USB sticks, controllers,
+  Bluetooth devices, update files) gets the hover.
+
+### 6.4 System tabs (F19)
+
+- Order: Updates, Power, Logs, CPU (when supported), Blocked logins, Web UI. The first tab is
+  the default.
+- The active tab is written to the URL hash (`history.replaceState`), read on load and on
+  `hashchange` (`#updates`, `#power`, `#logs`, `#cpu`, `#bans`, `#webui`; old links keep working).
+- ARIA tabs pattern: tab ids, `aria-controls`, roving `tabindex`, Left/Right/Home/End move and
+  activate.
+
+### 6.5 Words (F24, F30, F31, F34, F14)
+
+| Today | New |
+|---|---|
+| "Restart ES", "Start ES", "Stop ES" | "Restart EmulationStation", "Start EmulationStation", "Stop EmulationStation" (on a phone the row wraps) |
+| "Load" (dashboard) | "CPU load" with the value as `x.xx (1 min)` |
+| "GUID" (controllers) | moved into a `<details>` "Technical details" |
+| tab "Bans", panel "Bans" | "Blocked logins"; text "Addresses that are blocked after 5 wrong logins." |
+| "info:apt", "info:Journal" | removed |
+| update "Signed by", "Packages" | "Signed by" stays; "Packages" → "Included packages" |
+| "… look at journalctl -u emulationstation-update." | unchanged (it is the instruction for SSH users) |
+| "See the README" | links to `SOURCE_URL` (when set) with the text "See the README" |
+| TLS banner "Please renew it" | "… Build a new certificate with ./build.sh cert. See the README." |
+| job failure banner with raw `Err` | "The job failed. The log below shows what happened." The raw error is the last log line. |
+| custom UI raw template error | "Custom templates have an error. The built-in web UI is in use. Details are in the web UI log (System → Logs)." |
+| "Open own hotspot", "open the own hotspot" | see 5.4 |
+
+- Bluetooth: the note "This device accepts pairing requests without a PIN while it scans." is
+  shown next to the Scan button, not inside the collapsed help.
+- Ruling: the "Blocked logins" panel is always shown with its explanation; the button is "Allow
+  again" (it matches the confirm "Allow <ip> again?") and the empty state "No address is
+  blocked." — why: "Unban" and "banned" are the words the table removes — cost if wrong: one
+  button text.
+
+### 6.6 BIOS (F22, F35)
+
+- The target select is removed. The text stays: "dc_boot.bin and dc_flash.bin go to the dc/
+  folder automatically. Existing files are replaced." The server still accepts `target=dc`
+  (old clients, custom templates).
+- A `mismatch` row shows: "This is a different version of the file. Some games may not start. Try
+  another file."
+- The games page of a system shows `banner-warn` "This system needs BIOS files that are missing."
+  with a link "Open BIOS" when a non-optional requirement of that system is `missing`.
+- The BIOS panel head shows "N missing" as info when N > 0.
+- `bios.Check` opens files with `O_NOFOLLOW` and treats a symlink or a non-regular file as
+  `missing` (today `bios.state` uses `os.Open` and follows symlinks; CLAUDE.md: never follow
+  symlinks in user data).
+
+## 7. Jobs, games and the dashboard
+
+### 7.1 Jobs (F11, F12, F13, F37)
+
+- `jobs.Queue` gets per-job cancel: each entry keeps a `context.CancelFunc`; `Cancel(id) error`
+  cancels a queued or running job; the job ends `aborted`. `Job.Cancelable bool` is set at
+  submit (`scrape`, `usb-import`: true; `apt`: false).
+- Route `POST /jobs/{id}/cancel` (auth as all routes). The job page shows "Stop" (`.btn-danger`,
+  `data-confirm-label="Stop"`, confirm "Stop this job? Work that is done stays done.") while the
+  job runs and is cancelable.
+- `Job.Steps bool` (false for `apt`): when false the page shows "Running …", the elapsed time and an
+  indeterminate bar instead of a percent number.
+- Next link after a job by kind: `scrape` → `/games/<system>` for one system, `/games` for more
+  ("Back to games"; set with `SetLink`), `usb-import` → review link as today, `apt` → `/system#updates` ("Back to System").
+  The fixed "Go to games" link is removed.
+- The `#restart` link and its client code are removed (no Go code sets it since plan 15).
+- Running jobs: every page gets `Page.RunningJobs` (count and the id of the newest running job).
+  The sidebar and the phone top bar show "1 job running" / "N jobs running" as a link to it.
+- USB page: "See the job page for its progress" becomes a link to that job.
+
+Ruling: a stop of the USB import may end a copy in the middle of a file — the import copies only
+into the staging folder and removes every staged upload and unmounts the stick on any error
+(`usb.Importer.Run`), so no ROM folder is touched; BIOS files saved before the stop stay ("Work that
+is done stays done") — cost if wrong: a check of `ctx.Err()` only between files in `roms.tree`.
+
+Ruling: the next link of a finished job ("Back to games", "Review files") has no icon (final
+critique) — the arrow-up-right icon reads as an external link — cost if wrong: none.
+
+Ruling: the Stop button uses the Lucide icon `x` (already in the sprite), and a stopped job shows
+the status "Stopped" with the log line "Stopped by the user."; a stop is never shown as an error —
+why: no new icon in the vendored sprite — cost if wrong: one icon name and the sprite script.
+
+### 7.2 Games list (F21, F28, F29, F32)
+
+- Queuing a delete has no confirm (it can be undone with Discard). Apply with deletes keeps its
+  confirm.
+- Bulk: each row gets a checkbox (`.check`, label = game name for screen readers). When at least
+  one is ticked, a bar shows "N selected" with "Delete selected" (queues deletes) and, when
+  scraping is set up, "Scrape selected" (one scrape job for these files). "Select all shown" ticks
+  all rows of the current list. The delete route accepts more than one `rel` (at most 500); the
+  scrape route already does.
+- Keyboard: "/" focuses the search field when focus is not in a text field.
+- Cover art (F21): when the gamelist entry has `thumbnail` or else `image`, the row shows a
+  48 × 64 px image (`loading="lazy"`, `alt=""`, fixed size so rows do not jump). Rows without media
+  show no placeholder.
+- Media route `GET /media/{system}/{rel...}` (the ROM's `rel`):
+  - `rel` must pass the same checks as the game actions (`SafeRel`, `CheckDirs`, file exists,
+    listed by `listROMs`).
+  - The image path comes from the gamelist field. A relative path is resolved against the system
+    ROM folder. The cleaned absolute path must be inside `~/.emulationstation/downloaded_media/<system>/`
+    or inside the system ROM folder; every folder part is checked with `Lstat` (no symlink); the
+    file is opened with `O_NOFOLLOW`, must be a regular file of at most 5 MiB, and its sniffed type
+    must be PNG, JPEG, GIF or WebP; else 404.
+  - Headers: the sniffed `Content-Type`, `X-Content-Type-Options: nosniff`,
+    `Cache-Control: private, no-cache`, `Content-Security-Policy: default-src 'none'`.
+
+Ruling: the two base folders themselves (`~/.emulationstation` with `downloaded_media/<system>`, and
+the system ROM folder) are trusted even when they are symlinks, and a gamelist path in their
+resolved form is accepted too; every part below a base is checked with `Lstat` — why: in RetroPie
+`~/.emulationstation` is a symlink made by root, and Skyscraper may write the resolved path; a
+user can only place files below the bases — cost if wrong: covers of scraped games do not show.
+
+Ruling: `Cache-Control: private, no-cache` instead of `max-age=3600` (review of round 3) — after
+a new scrape the browser would show the old cover for an hour; revalidation is cheap, because
+`ServeContent` answers 304 by Last-Modified — cost if wrong: one small request per cover and page.
+
+Ruling: `rel` of the media route only picks the gamelist entry, so it is checked with `SafeRel`
+and the listable rule only, not against the ROM folder listing; the parsed gamelist is kept by
+size and mtime (review of round 3) — a page shows up to 500 covers, and a folder walk plus a
+gamelist parse per cover stalls a Pi; the image path is checked in full by `mediaPath` and
+`openMedia` — cost if wrong: a cover of a gamelist entry whose ROM is gone can be fetched by URL.
+A value `~/…` is read like ES does (home folder).
+
+Ruling: SVG is not served (only PNG, JPEG, GIF, WebP by sniffed type) — an SVG can hold script —
+cost if wrong: an SVG cover shows no image.
+
+### 7.3 Dashboard "Ready to play" (F38)
+
+- A new panel above Status and Device: title "Ready to play" or "Not ready yet".
+- Lines, each with a link to the page that fixes it:
+  - games: "N games on M systems" (or "No games yet" → Upload);
+  - BIOS: "N BIOS files for your games are missing" for systems that have games (only non-optional
+    ones) → BIOS. Ruling: "for your games" (final critique) — the BIOS page counts all systems,
+    so a bare "1 BIOS file is missing" next to "10 missing" there looked wrong — cost if wrong:
+    a longer line;
+  - controllers: "N controllers are not set up" → Controllers (connected devices only);
+  - pending changes: "N changes are not applied yet" → the games page;
+  - update: the existing update note → System.
+- "Ready to play" = at least one game, no missing required BIOS for systems with games.
+- The panel is rendered on page load only (not polled). Its data is cached for 60 s and dropped at
+  once by a BIOS upload, an upload commit, "Apply changes" and a controller reset or import, so a
+  change made in the web UI shows at once (review of round 3); the BIOS
+  check is cached by folder listing (name, size, mtime) because it hashes files.
+
+## 8. Phone layout
+
+- Touch targets: `@media (pointer: coarse)` gives `.btn`, `.btn-sm`, `.btn-icon`, `.check`,
+  `.radio`, tabs and nav links at least 44 × 44 px (F16).
+  Ruling: `.check` and `.radio` grow to 22 px, not 44 px; every one sits in a `<label>` with its
+  text, and that label is the 44 px target — why: a 44 px box breaks every form row — cost if
+  wrong: a CSS rule.
+- Page actions (for example "Scrape all") are shown under the page subtitle on phones, not in the
+  top bar.
+- The pending changes banner sticks to the bottom of the screen on phones while it has items, with
+  Apply and Discard in thumb reach (safe area padding).
+- Upload page (F23):
+  - The drop zone text is "Choose files or drop them here" on a fine pointer and "Pick ROMs or ZIP
+    archives from this device." on a coarse pointer.
+  Ruling: not "Choose files" on a coarse pointer (final critique) — the button below says the same,
+  so the text was shown twice — cost if wrong: one changed line.
+  - A line "3 of 12 files uploaded" while a batch runs.
+  - While an upload runs, leaving the page asks first (`beforeunload`).
+- The bulk bar of 7.2 sticks to the bottom on phones, like the changes banner (one bar at a time;
+  the selection bar wins while something is selected).
+- All pages must work at 360 px width without sideways scrolling (except the tab bar and the log,
+  which scroll on purpose).
+
+## 9. Compatibility
+
+- No change to `priv`, `web.conf`, ports, sudoers, units or the package. A new web UI on an old
+  image behaves the same as today where it depends on the device.
+- The toast client accepts the old plain-string `HX-Trigger` form (4.1).
+- `panelHead` keeps its signature; the number argument is ignored (6.2).
+- Routes stay; new routes: `POST /jobs/{id}/cancel`, `GET /media/{system}/{rel...}`.
+- The README section "Custom web UI" says that custom templates should drop the number chips and
+  that `toast` is now an object.
+
+## 10. Tests
+
+Go (`internal/web`, `internal/jobs`, `internal/network`, `internal/roms`):
+
+- Toasts: `s.fail`, `s.ok`, `s.action`, `failField` set the right `kind` and `field` (table test
+  over a handler of each file); the plain-string form still parses in a JS-free test of the JSON.
+- `toastOf` helper reads the new object; existing asserts on message text keep working.
+- Field errors: Settings, Network, rename and upload review send `field` with the right name.
+- Network: `SetInput` with absent fields keeps saved values; `forget=client|hotspot`; hidden-mode
+  fields not sent (markup has `disabled` binding); confirm texts.
+- Upload review: empty option + `required` when more than one candidate; per-file overwrite;
+  Commit with an overwrite set (only that file may replace).
+- Power: htmx reboot/poweroff return the end-state panel; 409 stays a toast.
+- Update: ok banner has the Restart button.
+- Jobs: `Cancel` of queued and running jobs, non-cancelable kinds refuse (`ErrNotCancelable`),
+  `Steps=false` for apt, next links by kind, `RunningJobs` on pages.
+- Games: bulk delete/scrape with many `rel` values (limit 500, each checked); no confirm on queue;
+  banner kind by deletes.
+- Media route: table test with a temp home — ok PNG; relative path; path outside both folders;
+  `..`; symlink file; symlink folder part; too big; not an image; missing field → 404; headers.
+- Dashboard: readiness lines and "Ready to play" rules; cache.
+- BIOS: no select in the page; `target=dc` still works; mismatch text; games page banner.
+- Markup: status ids unique; System tabs ARIA attributes; nav has 4 groups and no numbers; no
+  `chip-num` without `step:`; About link in every page.
+- CSS (`design_test.go`): parse `input.css`; no `font-size` below 11 px in the components layer;
+  `.btn`, `.tabs`, `.panel-head h2` use the sans font; coarse-pointer rule sets 44 px; contrast
+  test unchanged.
+- Raw errors: job page never prints `Err`; app.js has no "error " + status text.
+
+Browser checks (by Claude in its container, see CLAUDE.md "Claude's work container"): screenshots
+of all pages at 360, 390 and 1280 px; Impeccable `detect` at 390 × 844 and 1280 × 800 reports no
+`undersized-ui-text` and no `tiny-text`; a new `/impeccable critique` after the last task.
+
+`docs/hardware-checklist.md` (phone):
+
+- thumb reach of the sticky banners; 44 px targets feel right;
+- file picker on iOS and Android, switching apps during an upload;
+- the Wi-Fi switch to the hotspot and back with the new confirm and "Saved" link;
+- restart and shut down end states on a Raspberry Pi 4;
+- cover art loads on a slow Wi-Fi.
+
+`test/lib/static-app.sh`: no change (only the web binary changes).

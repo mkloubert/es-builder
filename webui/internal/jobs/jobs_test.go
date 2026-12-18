@@ -99,6 +99,24 @@ func TestFailedJobRecordsError(t *testing.T) {
 	}
 }
 
+// The web UI never shows Err; the raw error is the last log line instead.
+func TestFailedJobLogsErrorAsLastLine(t *testing.T) {
+	q, _ := NewQueue("")
+	startRun(t, q)
+	j := q.Submit("k", "x", func(ctx context.Context, r Reporter) error {
+		r.Logf("step one")
+		return errors.New("open /x: permission denied")
+	})
+	got := waitStatus(t, q, j.ID, StatusFailed)
+	if n := len(got.Log); n != 2 || got.Log[n-1] != "Error: open /x: permission denied" {
+		t.Fatalf("log = %q", got.Log)
+	}
+	ok := q.Submit("k", "y", func(ctx context.Context, r Reporter) error { r.Logf("fine"); return nil })
+	if got := waitStatus(t, q, ok.ID, StatusDone); len(got.Log) != 1 {
+		t.Fatalf("a job without error got an extra line: %q", got.Log)
+	}
+}
+
 func TestSubscribeReceivesProgress(t *testing.T) {
 	q, _ := NewQueue("")
 	gate := make(chan struct{})
@@ -194,6 +212,13 @@ func TestRestartMarksRunningAsAborted(t *testing.T) {
 		if j, ok := q.Get(id); !ok || j.Status != st {
 			t.Fatalf("%s: %v %q, want %q", id, ok, j.Status, st)
 		}
+	}
+	// The page shows no raw error, so the log says why.
+	if j, _ := q.Get("a"); len(j.Log) == 0 || j.Log[len(j.Log)-1] != "Error: interrupted by restart" {
+		t.Errorf("log = %q", j.Log)
+	}
+	if j, _ := q.Get("c"); len(j.Log) != 0 {
+		t.Errorf("a done job got a log line: %q", j.Log)
 	}
 }
 

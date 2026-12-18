@@ -372,7 +372,7 @@ func TestCommitMovesAndWritesGamelist(t *testing.T) {
 	got, err := s.Commit(u.ID, []Choice{
 		{Name: "Mario (USA).sfc", System: "snes", DisplayName: "Super Mario"},
 		{Name: "Disc.cue", System: "psx", DisplayName: "Disc"},
-	}, false)
+	}, Overwrite{})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -403,7 +403,7 @@ func TestCommitMovesAndWritesGamelist(t *testing.T) {
 func TestCommitSkipMovesNothing(t *testing.T) {
 	s, cfg := newStager(t)
 	u, _ := s.Receive(strings.NewReader("x"), "a.sfc")
-	got, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", Skip: true}}, false)
+	got, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", Skip: true}}, Overwrite{})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -418,14 +418,14 @@ func TestCommitExistingFileWithoutOverwriteFails(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "a.sfc"), []byte("old"), 0o644)
 	u, _ := s.Receive(strings.NewReader("new"), "a.sfc")
-	_, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "snes"}}, false)
+	_, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "snes"}}, Overwrite{})
 	if err == nil || !strings.Contains(err.Error(), "a.sfc") {
 		t.Fatalf("got %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.sfc")); string(b) != "old" {
 		t.Fatal("overwritten")
 	}
-	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "snes"}}, true); err != nil {
+	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "snes"}}, Overwrite{All: true}); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.sfc")); string(b) != "new" {
@@ -439,7 +439,7 @@ func TestCommitBrokenGamelistMovesNothing(t *testing.T) {
 	os.MkdirAll(filepath.Dir(glp), 0o755)
 	os.WriteFile(glp, []byte("<gameList><game>"), 0o644)
 	u, _ := s.Receive(strings.NewReader("x"), "a.sfc")
-	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "snes"}}, false); err == nil {
+	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "snes"}}, Overwrite{}); err == nil {
 		t.Fatal("want error")
 	}
 	if _, err := os.Stat(filepath.Join(cfg.Paths.Roms, "snes", "a.sfc")); err == nil {
@@ -453,10 +453,10 @@ func TestCommitBrokenGamelistMovesNothing(t *testing.T) {
 func TestCommitRejectsWrongSystem(t *testing.T) {
 	s, _ := newStager(t)
 	u, _ := s.Receive(strings.NewReader("x"), "a.sfc")
-	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "../etc"}}, false); err == nil {
+	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "../etc"}}, Overwrite{}); err == nil {
 		t.Fatal("want error")
 	}
-	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "psx"}}, false); err == nil {
+	if _, err := s.Commit(u.ID, []Choice{{Name: "a.sfc", System: "psx"}}, Overwrite{}); err == nil {
 		t.Fatal("want error")
 	}
 }
@@ -559,5 +559,66 @@ func TestGamelistXMLNeverRomOrCompanion(t *testing.T) {
 	}
 	if f := u.Files[0]; !f.Discarded || len(f.Candidates) != 0 {
 		t.Fatalf("%+v", f)
+	}
+}
+
+func TestCommitOverwriteOnlyChosenFiles(t *testing.T) {
+	s, cfg := newStager(t)
+	dir := filepath.Join(cfg.Paths.Roms, "snes")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "a.sfc"), []byte("old-a"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.sfc"), []byte("old-b"), 0o644)
+	u, err := s.Receive(bytes.NewReader(mkZip(t, ent{"a.sfc", "new-a"}, ent{"b.sfc", "new-b"})), "x.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := []Choice{{Name: "a.sfc", System: "snes"}, {Name: "b.sfc", System: "snes"}}
+	only := Overwrite{Files: map[string]bool{"a.sfc": true}}
+	for _, run := range []func() error{
+		func() error { return s.Check(u.ID, ch, only) },
+		func() error { _, err := s.Commit(u.ID, ch, only); return err },
+	} {
+		err := run()
+		var ce *ConflictError
+		if !errors.As(err, &ce) || len(ce.Files) != 1 || ce.Files[0] != "b.sfc" {
+			t.Fatalf("want conflict for b.sfc only, got %v", err)
+		}
+	}
+	for n, want := range map[string]string{"a.sfc": "old-a", "b.sfc": "old-b"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, n)); string(b) != want {
+			t.Fatalf("%s = %q, nothing may move", n, b)
+		}
+	}
+	if _, err := s.Commit(u.ID, ch, Overwrite{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"a.sfc": "new-a", "b.sfc": "new-b"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, n)); string(b) != want {
+			t.Fatalf("%s = %q after replace all", n, b)
+		}
+	}
+}
+
+func TestCommitOverwriteCompanionFollowsMainFile(t *testing.T) {
+	s, cfg := newStager(t)
+	dir := filepath.Join(cfg.Paths.Roms, "psx")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "t1.bin"), []byte("old"), 0o644)
+	u, err := s.Receive(bytes.NewReader(mkZip(t,
+		ent{"Disc.cue", "FILE \"t1.bin\" BINARY\n"}, ent{"t1.bin", "new"})), "x.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := []Choice{{Name: "Disc.cue", System: "psx"}}
+	_, err = s.Commit(u.ID, ch, Overwrite{Files: map[string]bool{"other.cue": true}})
+	var ce *ConflictError
+	if !errors.As(err, &ce) || len(ce.Files) != 1 || ce.Files[0] != "t1.bin" {
+		t.Fatalf("want conflict for t1.bin, got %v", err)
+	}
+	if _, err := s.Commit(u.ID, ch, Overwrite{Files: map[string]bool{"Disc.cue": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "t1.bin")); string(b) != "new" {
+		t.Fatalf("t1.bin = %q", b)
 	}
 }

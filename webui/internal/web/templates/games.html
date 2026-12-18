@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{define "content"}}{{with .Data}}
 {{template "changes_banner" .Changes}}
 {{if .Notice}}{{template "flash" .Notice}}<div class="mb-4"></div>{{end}}
-<nav class="mb-5 inline-flex border border-line-strong font-mono text-[10px] uppercase tracking-[0.12em]" aria-label="Systems filter">
+<nav class="label-mono mb-5 inline-flex border border-line-strong" aria-label="Systems filter">
   <a href="/games"{{if not .All}} aria-current="true"{{end}} class="px-4 py-2.5 {{if not .All}}bg-fg text-bg{{else}}text-muted hover:text-fg{{end}}">With games</a>
   <a href="/games?all=1"{{if .All}} aria-current="true"{{end}} class="border-l border-line-strong px-4 py-2.5 {{if .All}}bg-fg text-bg{{else}}text-muted hover:text-fg{{end}}">All systems</a>
 </nav>
@@ -27,7 +27,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <ul class="grid pl-px pt-px sm:grid-cols-2 lg:grid-cols-3">
   {{range $i, $c := .Cards}}
   <li class="-ml-px -mt-px border border-line"><a href="/games/{{$c.Name}}" class="flex h-full items-center gap-3 p-4 transition-colors hover:bg-surface">
-    <span class="chip-num mr-0">{{printf "%02d" (inc $i)}}</span>
     <span class="min-w-0 flex-1 truncate font-medium" title="{{$c.FullName}}">{{$c.FullName}}</span>
     <span class="shrink-0 font-mono text-xs text-muted">{{$c.Count}}</span>
   </a></li>

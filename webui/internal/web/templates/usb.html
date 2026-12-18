@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{define "actions"}}<a href="/usb" class="btn btn-sm">{{icon "refresh-cw"}}Refresh</a>{{end}}
 {{define "content"}}{{with .Data}}
 <div class="space-y-5">
-  {{if .Busy}}<div role="status" class="banner banner-info">{{icon "loader-circle"}}<span>A USB import is running. See the job page for its progress.</span></div>{{end}}
+  {{if .Busy}}<div role="status" class="banner banner-info">{{icon "loader-circle"}}<span>A USB import is running. {{if .JobID}}<a href="/jobs/{{.JobID}}">See its progress</a>.{{else}}See the job page for its progress.{{end}}</span></div>{{end}}
   {{if .Error}}
   <div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>{{.Error}}</span></div>
   {{else if not .Devices}}
@@ -31,10 +31,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   {{else}}
   <ul class="list">
     {{range $i, $d := .Devices}}
-    <li class="row flex-wrap justify-between gap-y-3">
+    <li class="row row-action flex-wrap justify-between gap-y-3">
       <div class="min-w-0 flex-1 basis-56">
         <p class="truncate text-[13.5px] font-semibold" title="{{.Label}}">{{if .Label}}{{.Label}}{{else}}USB stick{{end}}</p>
-        <p class="mt-1 flex flex-wrap items-center gap-1.5"><span class="badge">{{.Size}}</span><span class="badge">{{.FSType}}</span><span class="min-w-0 max-w-full truncate font-mono text-[11px] text-dim">{{.Path}}</span></p>
+        <p class="mt-1 flex flex-wrap items-center gap-1.5"><span class="badge">{{.Size}}</span><span class="badge">{{.FSType}}</span><span class="min-w-0 max-w-full truncate font-mono text-[12px] text-dim">{{.Path}}</span></p>
       </div>
       <form method="post" action="/usb/import" hx-post="/usb/import" hx-swap="none" hx-disabled-elt="find button">
         <input type="hidden" name="device" value="{{.Path}}">

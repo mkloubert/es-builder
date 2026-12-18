@@ -17,47 +17,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */ -}}
 {{define "subtitle"}}Power, updates, logs and web UI tools.{{end}}
 {{define "content"}}{{with .Data}}
-<div x-data="{ tab: location.hash === '#webui' ? 'webui' : (location.hash === '#updates' ? 'updates' : 'logs') }">
-  <div class="tabs mb-5" role="tablist" aria-label="System">
-    <button type="button" role="tab" @click="tab = 'power'" :aria-selected="tab === 'power'">Power</button>
-    <button type="button" role="tab" @click="tab = 'updates'" :aria-selected="tab === 'updates'">Updates</button>
-{{if .CPU.Supported}}    <button type="button" role="tab" @click="tab = 'cpu'" :aria-selected="tab === 'cpu'">CPU</button>
-{{end}}    <button type="button" role="tab" @click="tab = 'logs'" :aria-selected="tab === 'logs'">Logs</button>
-    <button type="button" role="tab" @click="tab = 'bans'" :aria-selected="tab === 'bans'">Bans</button>
-    <button type="button" role="tab" @click="tab = 'webui'" :aria-selected="tab === 'webui'">Web UI</button>
+<div x-data="tabs([{{range $i, $t := systemTabs .CPU.Supported}}{{if $i}},{{end}}'{{$t.Name}}'{{end}}])">
+  <div class="tabs mb-5" role="tablist" aria-label="System" @keydown="key($event)">
+{{- range $t := systemTabs .CPU.Supported}}
+    <button type="button" role="tab" id="tab-{{$t.Name}}" aria-controls="panel-{{$t.Name}}" :aria-selected="tab === '{{$t.Name}}'" :tabindex="tab === '{{$t.Name}}' ? 0 : -1" @click="pick('{{$t.Name}}')">{{$t.Label}}</button>
+{{- end}}
   </div>
 
-  <section x-show="tab === 'power'" role="tabpanel" aria-label="Power" style="display:none" class="panel">
-    {{template "panel-head" (panelHead "01" "Power" "info:Restart or shut down")}}
-    <div class="flex flex-wrap gap-3 p-5">
-      <form method="post" action="/system/reboot" hx-post="/system/reboot" hx-swap="none" hx-confirm="The system will restart. A running game will be stopped."><button class="btn">{{icon "rotate-ccw"}}Restart</button></form>
-      <form method="post" action="/system/poweroff" hx-post="/system/poweroff" hx-swap="none" hx-confirm="The system will shut down and must be switched on again by hand."><button class="btn btn-danger btn-primary">{{icon "power"}}Shut down</button></form>
-    </div>
-  </section>
-
-  <section x-show="tab === 'updates'" role="tabpanel" aria-label="Updates" style="display:none" class="space-y-5">
+  <section id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" x-show="tab === 'updates'" class="space-y-5">
   <div class="panel" aria-labelledby="device-update-title">
-    {{template "panel-head" (panelHead "01" "Device update" "id:device-update-title" "info:Signed update file")}}
+    {{template "panel-head" (panelHead "" "Device update" "id:device-update-title")}}
     <div class="p-5">{{template "update_section" .Update}}</div>
   </div>
   <div class="panel">
-    {{template "panel-head" (panelHead "02" "Debian packages" "info:apt")}}
+    {{template "panel-head" (panelHead "" "Debian packages")}}
     <div class="space-y-4 p-5">
       <p class="text-sm text-muted">The output is shown live in the job view.</p>
       <div class="flex flex-wrap gap-3">
         <form method="post" action="/system/update" hx-post="/system/update" hx-swap="none"><button class="btn">{{icon "refresh-cw"}}Update package lists</button></form>
-        <form method="post" action="/system/upgrade" hx-post="/system/upgrade" hx-swap="none" hx-confirm="All installed packages will be upgraded. This can take a long time."><button class="btn">{{icon "download"}}Upgrade packages</button></form>
+        <form method="post" action="/system/upgrade" hx-post="/system/upgrade" hx-swap="none" hx-confirm="All installed packages will be upgraded. This can take a long time." data-confirm-label="Upgrade"><button class="btn">{{icon "download"}}Upgrade packages</button></form>
       </div>
     </div>
   </div>
   </section>
 
-  {{if .CPU.Supported}}<section x-show="tab === 'cpu'" role="tabpanel" aria-label="CPU" style="display:none">
-    {{template "cpu" .CPU}}
-  </section>{{end}}
+  <section id="panel-power" role="tabpanel" aria-labelledby="tab-power" x-show="tab === 'power'" style="display:none" class="panel">
+    {{template "panel-head" (panelHead "" "Power")}}
+    {{template "power_panel"}}
+  </section>
 
-  <section x-show="tab === 'logs'" role="tabpanel" aria-label="Logs" class="panel">
-    {{template "panel-head" (panelHead "01" "Logs" "info:Journal")}}
+
+  <section id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" x-show="tab === 'logs'" style="display:none" class="panel">
+    {{template "panel-head" (panelHead "" "Logs")}}
     <div class="space-y-4 p-5">
       <form hx-get="/system/log" hx-target="#syslog" hx-trigger="change, load" hx-swap="innerHTML">
         <label class="block max-w-xs"><span class="label-mono">Source</span>
@@ -70,11 +61,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
   </section>
 
-  <section x-show="tab === 'bans'" role="tabpanel" aria-label="Bans" style="display:none">
+  {{if .CPU.Supported}}<section id="panel-cpu" role="tabpanel" aria-labelledby="tab-cpu" x-show="tab === 'cpu'" style="display:none">
+    {{template "cpu" .CPU}}
+  </section>{{end}}
+
+  <section id="panel-bans" role="tabpanel" aria-labelledby="tab-bans" x-show="tab === 'bans'" style="display:none">
     {{template "bans" .Bans}}
   </section>
 
-  <section x-show="tab === 'webui'" role="tabpanel" aria-label="Web UI" style="display:none">
+  <section id="panel-webui" role="tabpanel" aria-labelledby="tab-webui" x-show="tab === 'webui'" style="display:none">
     <div class="mt-5">{{template "custom_ui" .UI}}</div>
   </section>
 </div>

@@ -20,27 +20,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{else}}<p class="text-sm text-dim">No entries.</p>{{end}}{{end}}
 
 {{define "bans"}}<div id="bans" hx-get="/partials/bans" hx-trigger="bans-updated from:body" hx-swap="outerHTML">
-{{if .Error}}<div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>The ban list could not be read.</span></div>
-{{else if .Bans}}
 <section class="panel" aria-labelledby="bans-title">
-  {{template "panel-head" (panelHead "01" "Banned addresses" "id:bans-title" (printf "info:%d" (len .Bans)))}}
-  <ul class="list border-0">
+  {{- /* No count when the list could not be read: "0" would be wrong. */}}
+  {{if .Error}}{{template "panel-head" (panelHead "" "Blocked logins" "id:bans-title")}}
+  {{else}}{{template "panel-head" (panelHead "" "Blocked logins" "id:bans-title" (printf "info:%d" (len .Bans)))}}{{end}}
+  <p class="px-5 pt-4 text-sm text-muted">Addresses that are blocked after 5 wrong logins.</p>
+  {{if .Error}}<div class="p-5"><div role="alert" class="banner banner-warn">{{icon "triangle-alert"}}<span>The list of blocked addresses could not be read.</span></div></div>
+  {{else if .Bans}}
+  <ul class="list mt-4 border-x-0 border-b-0">
     {{range .Bans}}
-    <li class="row flex-wrap justify-between gap-3">
+    <li class="row row-action flex-wrap justify-between gap-3">
       <div class="min-w-0"><p class="font-mono text-[13px]">{{.IP}}</p><p class="text-xs text-dim">{{.Jail}}</p></div>
-      <form method="post" action="/system/unban" hx-post="/system/unban" hx-swap="none" hx-confirm="Allow {{.IP}} again?">
+      <form method="post" action="/system/unban" hx-post="/system/unban" hx-swap="none" hx-confirm="Allow {{.IP}} again?" data-confirm-label="Allow">
         <input type="hidden" name="ip" value="{{.IP}}">
-        <button class="btn btn-sm">Unban</button>
+        <button class="btn btn-sm">Allow again</button>
       </form>
     </li>
     {{end}}
   </ul>
+  {{else}}<div class="p-5"><div class="empty">{{icon "check"}}<p>No address is blocked.</p></div></div>{{end}}
 </section>
-{{else}}<div class="empty">{{icon "check"}}<p>No banned addresses.</p></div>{{end}}
 </div>{{end}}
 
 {{define "cpu"}}<div id="cpu" class="panel" aria-labelledby="cpu-title">
-{{template "panel-head" (panelHead "01" "CPU speed" "id:cpu-title" "info:Top speed")}}
+{{template "panel-head" (panelHead "" "CPU speed" "id:cpu-title")}}
 <div class="space-y-4 p-5">
 <p class="text-sm text-fg">Top CPU speed: {{.MaxMHz}} MHz (board top speed: {{.HWMaxMHz}} MHz).</p>
 <form method="post" action="/system/cpu" hx-post="/system/cpu" hx-target="#cpu" hx-swap="outerHTML" class="space-y-4">
@@ -50,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <label class="flex items-center gap-2 border border-line-strong px-3 py-2 text-sm"><input type="radio" name="value" value="{{.}}"{{if eq . $cur}} checked{{end}} class="radio">{{if eq . "max"}}Max{{else}}{{.}} MHz{{end}}</label>
     {{end}}
   </fieldset>
-  <button class="btn">Save</button>
+  <button class="btn btn-primary">Save</button>
 </form>
 <p class="text-xs text-dim">The Pi also slows down by itself when it gets too hot. A heat sink or a fan helps more than a lower speed.</p>
 </div>

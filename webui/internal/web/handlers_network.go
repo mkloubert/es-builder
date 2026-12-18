@@ -43,9 +43,19 @@ type networkView struct {
 	State       network.State
 	Host        string // address the browser used
 	HotspotHint string // placeholder for the hotspot name field (host name)
+	HotspotAddr string // address of the web UI in hotspot mode
 	Saved       bool   // show the result panel instead of the form
 	SavedMode   string // "client" or "hotspot"
 	SavedSSID   string // hotspot name, for the hotspot text
+}
+
+// hotspotAddr <st> : the hotspot address of the state if it is a plain IPv4
+// address, else the default 10.42.0.1.
+func hotspotAddr(st network.State) string {
+	if ip := net.ParseIP(st.HotspotAddress); ip != nil && ip.To4() != nil && !strings.Contains(st.HotspotAddress, ":") {
+		return st.HotspotAddress
+	}
+	return "10.42.0.1"
 }
 
 // readNetwork reads the Wi-Fi state. notice is a text for the user when the
@@ -86,13 +96,25 @@ func (s *Server) hostName() string {
 	return ""
 }
 
-func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+// formView <r> : reads the Wi-Fi state and builds the view of the form page.
+func (s *Server) formView(r *http.Request) networkView {
 	st, notice := s.readNetwork(r.Context())
-	v := networkView{Notice: notice, State: st, Host: requestHost(r)}
+	v := networkView{Notice: notice, State: st, Host: requestHost(r), HotspotAddr: hotspotAddr(st)}
 	if notice == "" && st.HotspotSSID == "" {
 		v.HotspotHint = s.hostName()
 	}
-	s.page(w, r, "network", "Network", v)
+	return v
+}
+
+func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	s.page(w, r, "network", "Network", s.formView(r))
+}
+
+// sent <r> <key> : true when the form field key was sent (even when empty).
+// The inputs of the hidden mode are disabled, so the browser does not send them.
+func sent(r *http.Request, key string) bool {
+	_, ok := r.PostForm[key]
+	return ok
 }
 
 func (s *Server) handleNetworkSave(w http.ResponseWriter, r *http.Request) {
@@ -104,18 +126,22 @@ func (s *Server) handleNetworkSave(w http.ResponseWriter, r *http.Request) {
 	}
 	c := network.Change{
 		Mode:            network.Mode(r.PostFormValue("mode")),
+		ClientSet:       sent(r, "client_ssid"),
 		ClientSSID:      r.PostFormValue("client_ssid"),
 		ClientPassword:  r.PostFormValue("client_password"),
+		HotspotSet:      sent(r, "hotspot_ssid"),
 		HotspotSSID:     r.PostFormValue("hotspot_ssid"),
 		HotspotPassword: r.PostFormValue("hotspot_password"),
+		Forget:          r.PostFormValue("forget"),
 	}
-	if c.Mode == network.ModeHotspot && c.HotspotSSID == "" && st.HotspotSSID == "" {
+	if c.Forget == "" && c.Mode == network.ModeHotspot && c.HotspotSSID == "" && st.HotspotSSID == "" {
 		c.HotspotSSID = s.hostName() // the field shows the host name as a hint
+		c.HotspotSet = true
 	}
 	in, err := network.SetInput(st, c)
 	if err != nil {
 		if fe, ok := err.(*network.FormError); ok {
-			s.fail(w, r, http.StatusBadRequest, fe.Msg)
+			s.failField(w, r, http.StatusBadRequest, fe.Field, fe.Msg)
 			return
 		}
 		s.logf("wifi-set input: %v", err)
@@ -127,8 +153,20 @@ func (s *Server) handleNetworkSave(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusInternalServerError, netTextNotSaved)
 		return
 	}
+	if c.Forget != "" {
+		// The mode stays the same, so the page can show the form again.
+		v := s.formView(r)
+		if isHTMX(r) {
+			toastWith(w, toastMsg{Msg: "The network was forgotten.", Kind: toastOK})
+			s.block(w, "network", "network_body", v)
+			return
+		}
+		http.Redirect(w, r, "/network", http.StatusSeeOther)
+		return
+	}
 	// A lasting panel, not a redirect: a redirect fetch can race the connection drop.
-	v := networkView{Saved: true, SavedMode: string(c.Mode), SavedSSID: c.HotspotSSID}
+	rc, _ := network.Resolve(st, c) // cannot fail: SetInput already ran it
+	v := networkView{Saved: true, SavedMode: string(rc.Mode), SavedSSID: rc.HotspotSSID, HotspotAddr: hotspotAddr(st)}
 	if isHTMX(r) {
 		s.block(w, "network", "network_saved", v)
 		return

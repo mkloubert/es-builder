@@ -140,10 +140,16 @@ shell_scripts() {
 }
 
 # run_bats : runs bats. As root it runs as the user tester (made by the Dockerfile): the package
-# scripts ignore test overrides when they run as root, and the tests need them.
+# scripts ignore test overrides when they run as root, and the tests need them. tester cannot
+# write the Go caches of root (/cache/go): root downloads the Go modules first (tester only reads
+# them), and tester gets its own build cache.
 run_bats() {
   if [ "$(id -u)" -eq 0 ] && id tester >/dev/null 2>&1; then
-    setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester bats test/bats
+    if command -v go >/dev/null 2>&1; then
+      (cd webui && go mod download) || return 1
+    fi
+    setpriv --reuid=tester --regid=tester --init-groups \
+      env HOME=/home/tester GOCACHE=/home/tester/.cache/go-build bats test/bats
   else
     bats test/bats
   fi

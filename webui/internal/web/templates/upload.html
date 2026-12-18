@@ -22,19 +22,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="over && 'is-dragging'"
     class="dropzone flex flex-col items-center gap-3 px-4 py-10 md:py-14">
     {{icon "file-up"}}
-    <p class="text-sm text-fg">Drop ROMs or ZIP archives here</p>
+    {{- /* A phone cannot drop files: with a coarse pointer the text only says "Choose files" (spec 8). */}}
+    <p class="only-fine text-sm text-fg">Choose files or drop them here</p>
+    <p class="only-coarse text-sm text-fg">Pick ROMs or ZIP archives from this device.</p>
     <p class="text-xs text-dim">ZIP archives are unpacked automatically, except for arcade systems.</p>
     <input x-ref="picker" type="file" multiple tabindex="-1" class="sr-only" @change="pick($event.target.files); $event.target.value = ''" aria-label="Choose files">
     <button type="button" @click="$refs.picker.click()" class="btn btn-primary">{{icon "upload"}}Choose files</button>
   </div>
 
+  <p id="upload-count" class="label-mono" x-show="busy" style="display:none" aria-live="polite" x-text="countText"></p>
   <ul class="list" x-show="items.length" style="display:none" aria-live="polite">
     <template x-for="it in items" :key="it.key">
       <li class="row flex-wrap">
         <div class="min-w-0 flex-1 basis-56">
           <div class="flex items-center justify-between gap-3">
             <span class="min-w-0 truncate text-[13.5px] font-semibold" x-text="it.name" :title="it.name"></span>
-            <span class="flex-none font-mono text-[10px] uppercase tracking-[0.12em]" :class="it.state === 'error' ? 'text-accent-fg' : it.state === 'done' ? 'text-ok' : 'text-dim'" x-text="label(it)"></span>
+            <span class="label-mono flex-none" :class="it.state === 'error' ? 'text-accent-fg' : it.state === 'done' ? 'text-ok' : 'text-dim'" x-text="label(it)"></span>
           </div>
           <div class="bar mt-2" role="progressbar" :aria-valuenow="it.pct" aria-valuemin="0" aria-valuemax="100">
             <div class="is-ok" :class="{ 'is-ok': it.state !== 'error' }" :style="`width:${it.pct}%`"></div>

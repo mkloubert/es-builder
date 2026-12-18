@@ -214,6 +214,9 @@ type reviewView struct {
 	// that need a decision, and discarded files. Summary is the count line.
 	ReadyN, DecideN, SkippedN int
 	Summary                   string
+	// NeedSystem counts the main files with more than one system: the page
+	// asks the user to choose one for each.
+	NeedSystem int
 
 	// Grouped view for many files.
 	Grouped bool
@@ -291,6 +294,9 @@ func (s *Server) buildReview(ups []*roms.Upload) reviewView {
 			}
 			if rf.Primary {
 				v.Primary++
+				if len(rf.Opts) > 1 {
+					v.NeedSystem++
+				}
 				if len(f.Candidates) == 1 {
 					rf.Conflict = s.targetExists(f.Candidates[0], f.Name)
 				}
@@ -423,6 +429,7 @@ func (s *Server) handleReview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
+	defer s.readyStale() // games, BIOS or controllers may change
 	_ = r.ParseForm()
 	cfg := s.d.Config()
 	ids, ups, ok := s.parseIDs(r.PathValue("ids"))
@@ -431,7 +438,12 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	choices := make([][]roms.Choice, len(ids))
+	// The global box replaces every existing file; a conflict row has its
+	// own box for its main file (companions follow it).
+	all := r.PostFormValue("overwrite") != ""
+	overwrite := make([]roms.Overwrite, len(ids))
 	for i, up := range ups {
+		overwrite[i] = roms.Overwrite{All: all, Files: map[string]bool{}}
 		for _, f := range up.Files {
 			if f.Discarded || f.CompanionOf != "" {
 				continue
@@ -444,7 +456,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 				Skip:        r.PostFormValue(key("skip")) != "",
 			}
 			if len(c.DisplayName) > maxNameLen {
-				s.fail(w, r, http.StatusBadRequest, "The display name is too long.")
+				s.failField(w, r, http.StatusBadRequest, key("name"), "The display name is too long.")
 				return
 			}
 			// A file with one system needs no field (the grouped view
@@ -456,14 +468,16 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 				case 1:
 					c.System = f.Candidates[0]
 				default:
-					s.fail(w, r, http.StatusBadRequest, "Choose a system for every file.")
+					s.failField(w, r, http.StatusBadRequest, key("system"), "Choose a system for every file.")
 					return
 				}
+			}
+			if r.PostFormValue(key("overwrite")) != "" {
+				overwrite[i].Files[f.Name] = true
 			}
 			choices[i] = append(choices[i], c)
 		}
 	}
-	overwrite := r.PostFormValue("overwrite") != ""
 	scrapeAfter := r.PostFormValue("scrape") != ""
 
 	ctx := context.WithoutCancel(r.Context())
@@ -476,7 +490,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 	}
 	// Validate every upload before anything is moved.
 	for i, id := range ids {
-		if err := s.d.Stager.Check(id, choices[i], overwrite); err != nil {
+		if err := s.d.Stager.Check(id, choices[i], overwrite[i]); err != nil {
 			s.logf("check upload %s: %v", id, err)
 			s.fail(w, r, http.StatusUnprocessableEntity, userMessage(err))
 			return
@@ -487,7 +501,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 	failedAt := -1
 	err := s.d.ES.WithESStopped(ctx, func() error {
 		for i, id := range ids {
-			c, err := s.d.Stager.Commit(id, choices[i], overwrite)
+			c, err := s.d.Stager.Commit(id, choices[i], overwrite[i])
 			if err != nil {
 				failed, failedAt = err, i
 				return err
@@ -564,10 +578,48 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.page(w, r, "job", j.Title, struct {
-		Job     jobs.Job
-		LogText string
-	}{j, strings.Join(j.Log, "\n")})
+	s.page(w, r, "job", j.Title, jobView{Job: j, LogText: strings.Join(j.Log, "\n"), NextLabel: nextLabel(j.Kind)})
+}
+
+// jobView is the data of the job page.
+type jobView struct {
+	Job       jobs.Job
+	LogText   string
+	NextLabel string // text of the button to Job.Link
+}
+
+// nextLabel returns the text of the link to the next step after a job of
+// the given kind (spec 7.1).
+func nextLabel(kind string) string {
+	switch kind {
+	case "scrape":
+		return "Back to games"
+	case "apt":
+		return "Back to System"
+	}
+	return "Review files"
+}
+
+// handleJobCancel stops a queued or running job that may be stopped.
+func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request) {
+	if s.d.Jobs == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	switch err := s.d.Jobs.Cancel(id); {
+	case errors.Is(err, jobs.ErrNotFound):
+		s.fail(w, r, http.StatusNotFound, "This job does not exist.")
+	case errors.Is(err, jobs.ErrFinished):
+		s.fail(w, r, http.StatusConflict, "This job has already ended.")
+	case errors.Is(err, jobs.ErrNotCancelable):
+		s.fail(w, r, http.StatusConflict, "This job cannot be stopped.")
+	case err != nil:
+		s.logf("cancel job %s: %v", id, err)
+		s.fail(w, r, http.StatusInternalServerError, "The job could not be stopped.")
+	default:
+		s.ok(w, r, "The job is stopping.", "/jobs/"+id)
+	}
 }
 
 func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {

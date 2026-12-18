@@ -380,8 +380,8 @@ There is no default hotspot password, so without `HOTSPOT_PASSWORD` no hotspot i
 
 Page "Network" (only on a Pi): choose "Join a Wi-Fi network" or "Open own hotspot", and set both
 network names and passwords. A password field is always empty; empty means "keep the saved
-password". If you change a network name, enter its password again. An empty network name removes
-that network.
+password". If you change a network name, enter its password again. "Forget this network" removes
+a saved network (it asks first).
 **Warning:** after you save, the connection drops. Wrong settings can only be fixed with a cable
 or with `emulationstation.txt` on the SD card. There is no automatic undo.
 
@@ -399,7 +399,7 @@ On a device without Wi-Fi (VM) or on an old image the page only shows a short no
 - Root login over SSH is off. `sudo` asks for the password. Only `reboot`, `poweroff` and the
   helper of the web UI run without it.
 - **5 failed logins** (SSH or web UI) from one address ban that address for **1 hour** on that port (SSH failures block SSH, web failures block the web UI).
-  You can unban an address in the web UI (System page).
+  You can allow an address again in the web UI (System → Blocked logins).
 - Basic Auth is only accepted over HTTPS.
 - All devices made from one image share the same web server key. Do not expose the device to the
   internet. For a shared image, build your own.
@@ -496,7 +496,8 @@ rules, SSH, firewall, the services and the web UI) within 2 minutes. If that fai
 **previous bundle is installed again** by itself. The status texts are:
 
 - "Version X is installed." Then: "Restart the device to finish the update." (shown after every
-  successful update, because some network settings work only after a restart),
+  successful update, because some network settings work only after a restart), with the button
+  "Restart now",
 - "The update failed. The old version runs again." (rolled back),
 - "The update failed. Connect with SSH and look at journalctl -u emulationstation-update." (no
   older bundle, or the rollback failed too). SSH and the firewall are never stopped by an update.
@@ -597,8 +598,8 @@ give comes from the web service itself.
 - Templates are loaded when the service starts. After a change, open the System page, tab
   "Web UI", and click "Reload web UI". Static files are read on every request, but browsers keep
   them for one day: reload the page without the cache.
-- If your templates have an error, the web UI uses the built-in templates, and the System page
-  shows the error.
+- If your templates have an error, the web UI uses the built-in templates. The System page says
+  so, and the error is in the web UI log (System → Logs).
 - Tailwind classes in your templates get CSS only when the files are in `webui-custom/` at build
   time. On the device, use the classes that already exist or your own CSS file.
 - Your templates get the same data as the built-in ones. A later update can change this data, so
@@ -607,7 +608,15 @@ give comes from the web service itself.
   CSS classes. `navItem.Icon` now holds a Lucide icon name, so a copied custom layout must use
   `{{icon .Icon}}`. The `icon` function knows only the icons of the built-in sprite
   (`webui/assets/icons.txt`). Add more with `webui/scripts/icons.sh`. The layout blocks
-  `subtitle` and `actions` are optional.
+  `subtitle` and `actions` are optional. The layout renders `actions` twice (top bar on a
+  computer, under the subtitle on a phone), so use no `id` in it. `panelHead` ignores its
+  first argument (the old panel number); the option `step:<n>` shows a number chip. Remove the
+  number chips from copied templates: numbers are only for steps the user works through.
+- The `toast` event of `HX-Trigger` is now an object `{"msg", "kind", "field"}` (`kind` is `ok`,
+  `error` or `info`; an error toast stays until it is closed). The old form, a plain string, still
+  shows as `info`.
+- The dashboard data (`.Data`) has a new field `Ready` for the "Ready to play" panel (template
+  `ready`). A custom dashboard without it still works.
 - `UI_DIR` in `/etc/emulationstation-web/web.conf` (default
   `/home/emulationstation/webui-custom`) is the folder. An empty value turns custom files off.
 

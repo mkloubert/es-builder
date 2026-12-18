@@ -483,7 +483,7 @@ func commitAll(t *testing.T, st *roms.Stager, ids []string) {
 			}
 			ch = append(ch, roms.Choice{Name: f.Name, System: f.Candidates[0]})
 		}
-		if _, err := st.Commit(id, ch, false); err != nil {
+		if _, err := st.Commit(id, ch, roms.Overwrite{}); err != nil {
 			t.Fatal(err)
 		}
 	}

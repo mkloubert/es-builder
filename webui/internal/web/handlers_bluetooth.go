@@ -172,7 +172,7 @@ func (s *Server) handleBTScan(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if isHTMX(r) {
-		toastWith(w, "Scan started (30 seconds).", "bt-scan")
+		toastWith(w, toastMsg{Msg: "Scan started (30 seconds).", Kind: toastInfo}, "bt-scan")
 		w.Header().Set("HX-Reswap", "none")
 		w.WriteHeader(http.StatusOK)
 		return

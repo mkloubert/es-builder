@@ -18,12 +18,16 @@ webui-custom/
 - Tailwind classes in your templates get CSS when the files are here at build time.
 - On the device you can change the files over SSH. Click "Reload web UI" on the System page
   (tab "Web UI") to load changed templates. Static files are read on every request.
-- If your templates have an error, the web UI uses the built-in templates and the System page
-  shows the error.
+- If your templates have an error, the web UI uses the built-in templates. The System page says
+  so, and the error is in the web UI log (System → Logs).
 - A new image replaces the folder on the device with the files from here.
 - Templates from before the redesign must be adapted to the new markup and CSS classes.
   `navItem.Icon` now holds a Lucide icon name, so a copied custom layout must use
   `{{icon .Icon}}`. The `icon` function knows only the icons of the built-in sprite
   (`webui/assets/icons.txt`); add more with `webui/scripts/icons.sh`. The layout blocks
-  `subtitle` and `actions` are optional.
+  `subtitle` and `actions` are optional. `actions` is rendered twice (top bar and phone), so
+  use no `id` in it.
+- Since the UX pass: remove number chips (`step:<n>`) from copied templates unless the panel is a
+  real step; the `toast` event is an object `{"msg", "kind", "field"}`; the dashboard data has a
+  new field `Ready` (template `ready`).
 - See "Custom web UI" in the main `README.md`.

@@ -66,24 +66,24 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	pw, pw2 := r.PostFormValue("password"), r.PostFormValue("password2")
 	switch {
 	case user == "" || pw == "":
-		s.fail(w, r, http.StatusBadRequest, "User name and password must not be empty.")
+		s.failField(w, r, http.StatusBadRequest, emptyField(user), "User name and password must not be empty.")
 		return
 	case strings.Contains(user, ":"):
-		s.fail(w, r, http.StatusBadRequest, "The user name must not contain a colon.")
+		s.failField(w, r, http.StatusBadRequest, "user", "The user name must not contain a colon.")
 		return
 	case hasControl(user) || hasControl(pw):
-		s.fail(w, r, http.StatusBadRequest, "Invalid characters in user name or password.")
+		s.failField(w, r, http.StatusBadRequest, ctrlField(user), "Invalid characters in user name or password.")
 		return
 	case pw != pw2:
-		s.fail(w, r, http.StatusBadRequest, "The passwords do not match.")
+		s.failField(w, r, http.StatusBadRequest, "password2", "The passwords do not match.")
 		return
 	case utf8.RuneCountInString(pw) < minPasswordLen:
-		s.fail(w, r, http.StatusBadRequest, "The password must be at least 4 characters long.")
+		s.failField(w, r, http.StatusBadRequest, "password", "The password must be at least 4 characters long.")
 		return
 	}
 	hash, err := config.HashPassword(pw)
 	if err != nil { // bcrypt rejects passwords over 72 bytes
-		s.fail(w, r, http.StatusBadRequest, "The password is invalid or too long (72 bytes at most).")
+		s.failField(w, r, http.StatusBadRequest, "password", "The password is invalid or too long (72 bytes at most).")
 		return
 	}
 	if !s.update(w, r, func(c *config.Config) { c.WebUser, c.WebPasswordHash = user, hash }) {
@@ -98,7 +98,7 @@ func (s *Server) handleScreenscraper(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	user, pass := strings.TrimSpace(r.PostFormValue("user")), r.PostFormValue("pass")
 	if hasControl(user) || hasControl(pass) {
-		s.fail(w, r, http.StatusBadRequest, "Invalid characters in the credentials.")
+		s.failField(w, r, http.StatusBadRequest, ctrlFieldSS(user), "Invalid characters in the credentials.")
 		return
 	}
 	if !s.update(w, r, func(c *config.Config) {
@@ -110,4 +110,28 @@ func (s *Server) handleScreenscraper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ok(w, r, "ScreenScraper credentials saved.", "/settings")
+}
+
+// emptyField <user> : the field to mark when user name or password is empty.
+func emptyField(user string) string {
+	if user == "" {
+		return "user"
+	}
+	return "password"
+}
+
+// ctrlField <user> : the field to mark when the login has control characters.
+func ctrlField(user string) string {
+	if hasControl(user) {
+		return "user"
+	}
+	return "password"
+}
+
+// ctrlFieldSS <user> : the field to mark when the ScreenScraper login has control characters.
+func ctrlFieldSS(user string) string {
+	if hasControl(user) {
+		return "user"
+	}
+	return "pass"
 }

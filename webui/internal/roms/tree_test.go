@@ -124,7 +124,7 @@ func TestStageTreeDeepCueBinCompanion(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.Paths.Staging, up.ID, "Game", "Game.bin")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Commit(up.ID, []Choice{{Name: "Game/Game.cue", System: "psx"}}, false); err != nil {
+	if _, err := s.Commit(up.ID, []Choice{{Name: "Game/Game.cue", System: "psx"}}, Overwrite{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"Game.cue", "Game.bin"} {

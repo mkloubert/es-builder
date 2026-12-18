@@ -18,23 +18,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 {{/* Pending-changes banner and "game running" dialog shared by the games pages. */}}
 {{define "changes_banner"}}<div id="changes-banner" hx-get="/partials/changes" hx-trigger="changes-updated from:body" hx-swap="outerHTML">
 {{if .Count}}
-  <section class="banner banner-danger mb-6 flex-col !items-stretch gap-0 p-4" aria-labelledby="changes-title">
+  <section class="banner {{if .Deletes}}banner-danger{{else}}banner-warn{{end}} mb-6 flex-col !items-stretch gap-0 p-4" aria-labelledby="changes-title">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
       <div class="min-w-0 flex-1 basis-64">
         <h2 id="changes-title" class="flex items-center gap-2 text-sm font-semibold">{{icon "circle-alert"}}{{.Count}} pending {{if eq .Count 1}}change{{else}}changes{{end}}</h2>
         <p class="mt-1 text-xs text-muted">The changes are only made when you click “Apply”. EmulationStation is paused briefly.</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <form method="post" action="/changes/apply" hx-post="/changes/apply" hx-swap="none" hx-disabled-elt="find button"{{if .Deletes}} hx-confirm="{{.Deletes}} {{if eq .Deletes 1}}game will{{else}}games will{{end}} be deleted for good."{{end}}>
+        <form method="post" action="/changes/apply" hx-post="/changes/apply" hx-swap="none" hx-disabled-elt="find button"{{if .Deletes}} hx-confirm="{{.Deletes}} {{if eq .Deletes 1}}game will{{else}}games will{{end}} be deleted for good." data-confirm-label="Delete for good"{{end}}>
           <button id="apply-changes" class="btn btn-sm btn-primary{{if .Deletes}} btn-danger{{end}}">Apply</button>
         </form>
-        <form method="post" action="/changes/discard" hx-post="/changes/discard" hx-swap="none" hx-confirm="Discard all pending changes?">
+        <form method="post" action="/changes/discard" hx-post="/changes/discard" hx-swap="none" hx-confirm="Discard all pending changes?" data-confirm-label="Discard">
           <button class="btn btn-sm">Discard</button>
         </form>
       </div>
     </div>
     <details class="mt-3 text-sm">
-      <summary class="cursor-pointer select-none font-mono text-[10px] uppercase tracking-[0.12em] text-muted hover:text-fg">Show details</summary>
+      <summary class="cursor-pointer label-mono select-none text-muted hover:text-fg">Show details</summary>
       <ul class="mt-2 space-y-1 text-fg">
         {{range .Items}}<li class="truncate">{{if eq .Kind "delete"}}<span class="badge badge-danger mr-1">Delete</span>{{else}}<span class="badge badge-ok mr-1">Rename</span>{{end}} <span class="font-mono text-xs text-muted">{{.System}} · {{.Rel}}</span>{{if .Name}} → {{.Name}}{{end}}</li>{{end}}
       </ul>

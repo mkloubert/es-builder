@@ -41,8 +41,8 @@ func (s *Server) systemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /system/unban", s.handleUnban)
 	mux.HandleFunc("POST /system/update", s.aptJob("Update package lists", priv.Priv.AptUpdate))
 	mux.HandleFunc("POST /system/upgrade", s.aptJob("Upgrade packages", priv.Priv.AptUpgrade))
-	mux.HandleFunc("POST /system/reboot", s.power("The system is restarting …", priv.Priv.Reboot))
-	mux.HandleFunc("POST /system/poweroff", s.power("The system is shutting down …", priv.Priv.Poweroff))
+	mux.HandleFunc("POST /system/reboot", s.power(true, priv.Priv.Reboot))
+	mux.HandleFunc("POST /system/poweroff", s.power(false, priv.Priv.Poweroff))
 	mux.HandleFunc("POST /system/ui-reload", s.handleUIReload)
 	mux.HandleFunc("POST /system/cpu", s.handleCPU)
 }
@@ -98,9 +98,9 @@ func (s *Server) handleUIReload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st.Err != "" {
-		toast(w, "Custom templates have an error. The built-in web UI is in use.")
+		toastWith(w, toastMsg{Msg: "Custom templates have an error. The built-in web UI is in use.", Kind: toastError})
 	} else {
-		toast(w, "Web UI reloaded.")
+		toastWith(w, toastMsg{Msg: "Web UI reloaded.", Kind: toastOK})
 	}
 	s.partial(w, http.StatusOK, "custom_ui", st)
 }
@@ -190,13 +190,23 @@ func (s *Server) aptJob(title string, run func(priv.Priv, context.Context, io.Wr
 			lw := &lineWriter{rep: rep}
 			defer lw.flush()
 			return run(p, ctx, lw)
-		})
+		}, jobs.NoSteps(), jobs.WithLink("/system#updates")) // apt is never cancelable
 		redirect(w, r, "/jobs/"+job.ID)
 	}
 }
 
-// power answers first and performs the action after powerDelay.
-func (s *Server) power(msg string, act func(priv.Priv, context.Context) error) http.HandlerFunc {
+// powerDone is the data of the "power_done" partial. ID is the id of the
+// element it replaces (the power panel or the update section), so the page
+// never has two elements with the same id.
+type powerDone struct {
+	Restart bool
+	ID      string
+}
+
+// power <restart> <act> : answers first and performs the action after powerDelay.
+// htmx gets the end-state panel (spec 2026-12-17-webui-ux-pass 5.2), plain
+// requests a redirect to the System page.
+func (s *Server) power(restart bool, act func(priv.Priv, context.Context) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.powering.CompareAndSwap(false, true) {
 			s.fail(w, r, http.StatusConflict, "Already running.")
@@ -210,7 +220,19 @@ func (s *Server) power(msg string, act func(priv.Priv, context.Context) error) h
 				s.powering.Store(false) // failed: allow a retry
 			}
 		}()
-		s.ok(w, r, msg, "/system")
+		if !isHTMX(r) {
+			http.Redirect(w, r, "/system", http.StatusSeeOther)
+			return
+		}
+		id := "power-panel"
+		if r.Header.Get("HX-Target") == "update-section" {
+			id = "update-section"
+		}
+		// Ruling: the action runs after the answer, so a failed restart or shut
+		// down cannot change the end state any more; the helper only fails on a
+		// broken image, and the log has the error — cost if wrong: the page says
+		// "shutting down" for a device that keeps running.
+		s.partial(w, http.StatusOK, "power_done", powerDone{Restart: restart, ID: id})
 	}
 }
 
@@ -244,6 +266,6 @@ func (s *Server) handleCPU(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/system")
 		return
 	}
-	toast(w, "CPU speed limit saved.")
+	toastWith(w, toastMsg{Msg: "CPU speed limit saved.", Kind: toastOK})
 	s.partial(w, http.StatusOK, "cpu", cpu.Read(s.d.Sysinfo.Root))
 }

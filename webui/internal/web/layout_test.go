@@ -76,7 +76,7 @@ func TestEveryPageHasLegalLinksAndSkipLink(t *testing.T) {
 
 func TestEveryPageHasAboutNavEntry(t *testing.T) {
 	last := navItems[len(navItems)-1]
-	if len(navItems) != 10 || last.Key != "about" || last.Href != "/about" || last.Label != "About & licenses" || last.Icon != "info" {
+	if len(navItems) != 10 || last.Key != "about" || last.Href != "/about" || last.Label != "About & licenses" || last.Icon != "info" || last.Group != "" {
 		t.Fatalf("nav entry 10 = %+v (len %d)", last, len(navItems))
 	}
 }
@@ -97,14 +97,9 @@ func TestPhoneMenuMarkup(t *testing.T) {
 	if !strings.Contains(body, `aria-label="Close menu"`) {
 		t.Error("mobile menu has no close button")
 	}
-	// Both navs list all ten entries with their numbers.
+	// About is in the legal line of the sidebar, the menu and the page footer.
 	if n := strings.Count(body, `href="/about"`); n < 3 {
 		t.Errorf("about link %d times, want sidebar + menu + legal line", n)
-	}
-	for _, num := range []string{">01<", ">10<"} {
-		if strings.Count(body, num) < 2 {
-			t.Errorf("number %s not in both navs", num)
-		}
 	}
 }
 
@@ -141,7 +136,7 @@ func TestBreadcrumbAndActiveNav(t *testing.T) {
 	}
 	body := w.Body.String()
 	c := crumbOf(t, body)
-	for _, want := range []string{">02<", "GAMES", `href="/games"`, "SUPER NINTENDO", `aria-current="page"`} {
+	for _, want := range []string{"GAMES", `href="/games"`, "SUPER NINTENDO", `aria-current="page"`} {
 		if !strings.Contains(c, want) {
 			t.Errorf("crumb lacks %q:\n%s", want, c)
 		}
@@ -155,7 +150,7 @@ func TestBreadcrumbAndActiveNav(t *testing.T) {
 
 	// A top-level page has no link in the crumb.
 	c = crumbOf(t, e.get("/settings").Body.String())
-	if !strings.Contains(c, ">09<") || !strings.Contains(c, "SETTINGS") || strings.Contains(c, "<a ") {
+	if !strings.Contains(c, "SETTINGS") || strings.Contains(c, "<a ") {
 		t.Errorf("settings crumb:\n%s", c)
 	}
 }

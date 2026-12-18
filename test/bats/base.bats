@@ -677,18 +677,21 @@ pi_os_root() {
   printf '#!/usr/bin/env bash\n[ "$1" = -u ] && echo 1000 || /usr/bin/id "$@"\n' >"$STUBS/id"
   printf '#!/usr/bin/env bash\necho "docker $*" >>"$CALLS"\n' >"$STUBS/docker"
   chmod +x "$STUBS"/*
-  mkdir -p "$ROOT/out"
-  local img
-  img=$(mktemp "$ROOT/out/static-test-XXXXXX.img")
-  PATH="$STUBS:$PATH" run bash "$ROOT/test/rpi4-static.sh" --stage base "$img"
-  rm -f "$img"
+  # A copy of the script in an own repo folder: the test user may not write into the real one
+  # (in CI the checkout belongs to another user).
+  local repo img
+  repo=$(mkdir -p "$BATS_TEST_TMPDIR/repo/test" "$BATS_TEST_TMPDIR/repo/out" && cd "$BATS_TEST_TMPDIR/repo" && pwd)
+  cp "$ROOT/test/rpi4-static.sh" "$repo/test/"
+  img="$repo/out/static-test.img"
+  : >"$img"
+  PATH="$STUBS:$PATH" run bash "$repo/test/rpi4-static.sh" --stage base "$img"
   echo "$output"
   [ "$status" -eq 0 ]
-  [ "$(cat "$CALLS")" = "docker run --rm --privileged -v emulationstation-cache:/cache -v $ROOT:/work -w /work emulationstation-builder test/rpi4-static.sh --stage base /work/out/${img##*/}" ]
+  [ "$(cat "$CALLS")" = "docker run --rm --privileged -v emulationstation-cache:/cache -v $repo:/work -w /work emulationstation-builder test/rpi4-static.sh --stage base /work/out/static-test.img" ]
   : >"$CALLS"
-  PATH="$STUBS:$PATH" run bash "$ROOT/test/rpi4-static.sh" /cache/base-rpi4-0123456789abcdef.img
+  PATH="$STUBS:$PATH" run bash "$repo/test/rpi4-static.sh" /cache/base-rpi4-0123456789abcdef.img
   [ "$status" -eq 0 ]
-  [ "$(cat "$CALLS")" = "docker run --rm --privileged -v emulationstation-cache:/cache -v $ROOT:/work -w /work emulationstation-builder test/rpi4-static.sh --stage base /cache/base-rpi4-0123456789abcdef.img" ]
+  [ "$(cat "$CALLS")" = "docker run --rm --privileged -v emulationstation-cache:/cache -v $repo:/work -w /work emulationstation-builder test/rpi4-static.sh --stage base /cache/base-rpi4-0123456789abcdef.img" ]
 }
 
 @test "rpi4-static.sh: unknown stage or missing image -> exit 2" {

@@ -285,7 +285,7 @@ func TestUpdateInstallCallsPrivOnce(t *testing.T) {
 	if _, err := os.Stat(u.staged()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("staged file stays after the install start: %v", err)
 	}
-	if !strings.Contains(w.Body.String(), "The update is running") || !strings.Contains(w.Body.String(), `hx-trigger="every 2s"`) {
+	if !strings.Contains(w.Body.String(), "The update is running") || !strings.Contains(w.Body.String(), `hx-trigger="every 2s [!document.hidden]`) {
 		t.Errorf("body = %s", w.Body)
 	}
 	if strings.Contains(w.Body.String(), "Install update") {
@@ -454,7 +454,7 @@ func TestUpdateStatusTexts(t *testing.T) {
 			if !strings.Contains(b, tc.want) {
 				t.Errorf("%s %q: missing text", path, tc.line)
 			}
-			if got := strings.Contains(b, `hx-trigger="every 2s"`); path == "/partials/update-status" && got != tc.poll {
+			if got := strings.Contains(b, `hx-trigger="every 2s [!document.hidden]`); path == "/partials/update-status" && got != tc.poll {
 				t.Errorf("%q: polling = %v", tc.line, got)
 			}
 			if got := strings.Contains(b, "Restart the device"); got != tc.hint {

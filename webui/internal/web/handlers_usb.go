@@ -61,7 +61,8 @@ type usbPageView struct {
 	Devices []usbDeviceView
 	Error   string
 	Busy    bool
-	Mounted bool // a stick is mounted on usbMountDir; only then Eject is shown
+	JobID   string // the running import job ("" = none)
+	Mounted bool   // a stick is mounted on usbMountDir; only then Eject is shown
 }
 
 // usbMounted reports whether something is mounted on usbMountDir. When the
@@ -104,23 +105,27 @@ func (s *Server) usbDevices(ctx context.Context) ([]priv.USBDevice, error) {
 }
 
 // usbBusy reports a usb-import job that is queued or running.
-func (s *Server) usbBusy() bool {
+func (s *Server) usbBusy() bool { return s.usbJobID() != "" }
+
+// usbJobID returns the id of the queued or running usb-import job, or "".
+func (s *Server) usbJobID() string {
 	if s.d.Jobs == nil {
-		return false
+		return ""
 	}
-	for _, j := range s.d.Jobs.List() {
-		if j.Kind == usbJobKind && (j.Status == jobs.StatusQueued || j.Status == jobs.StatusRunning) {
-			return true
+	for _, j := range s.d.Jobs.Running() {
+		if j.Kind == usbJobKind {
+			return j.ID
 		}
 	}
-	return false
+	return ""
 }
 
 // gb formats a size in bytes as GB (10^9 bytes) with one decimal.
 func gb(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/1e9) }
 
 func (s *Server) handleUSBPage(w http.ResponseWriter, r *http.Request) {
-	v := usbPageView{Busy: s.usbBusy(), Mounted: s.usbMounted()}
+	jobID := s.usbJobID()
+	v := usbPageView{Busy: jobID != "", JobID: jobID, Mounted: s.usbMounted()}
 	devs, err := s.usbDevices(r.Context())
 	if err != nil {
 		s.logf("usb-list: %v", err)
@@ -162,7 +167,8 @@ func (s *Server) handleUSBImport(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusConflict, msgUSBBusy)
 		return
 	}
-	job := s.d.Jobs.Submit(usbJobKind, "Import from USB stick", s.usbImportJob(device, fsType))
+	// Stopping is safe: the import copies into staging and removes it on any error.
+	job := s.d.Jobs.Submit(usbJobKind, "Import from USB stick", s.usbImportJob(device, fsType), jobs.Cancelable())
 	redirect(w, r, "/jobs/"+job.ID)
 }
 

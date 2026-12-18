@@ -601,6 +601,9 @@ func TestCommitNeedsSystemForFileWithManySystems(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Header().Get("HX-Trigger"), "Choose a system for every file.") {
 		t.Fatalf("code=%d trigger=%q", w.Code, w.Header().Get("HX-Trigger"))
 	}
+	if tm := toastFull(t, w.Header().Get("HX-Trigger")); tm.Field != "system|"+id+"|Game.bin" || tm.Kind != toastError {
+		t.Fatalf("toast = %+v", tm)
+	}
 	if _, err := os.Stat(filepath.Join(e.roms, "snes", "Mario.sfc")); !os.IsNotExist(err) {
 		t.Fatal("a file was moved")
 	}
